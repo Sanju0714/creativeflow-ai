@@ -1,68 +1,804 @@
-import Image from "next/image";
+"use client";
+
+import { useState, useEffect, useRef } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import Sidebar from "@/components/Sidebar";
+import ChatInput from "@/components/ChatInput";
+import ChatMessage from "@/components/ChatMessage";
+import AgentInputCard from "@/components/AgentInputCard";
+
+import type {
+  ChatMessage as ChatMessageType,
+  ChatRequest,
+  ChatResponse,
+  AgentMode,
+  PendingInput,
+  AgentAnswer,
+  AgentAnswerRequest,
+  AgentStatusRequest,
+} from "@/lib/types";
+
+// Store each conversation independently
+interface Conversation {
+  id: string;
+  title: string;
+  messages: ChatMessageType[];
+  agentConversationId?: string;
+  responseId?: string;
+  mode?: AgentMode;
+  status?: string;
+  phase?: string;
+  pendingInputs?: PendingInput[];
+  observationPaused?: boolean;
+  retryInputRequestId?: string;
+}
+
+// Suggested creative prompts
+const suggestions = [
+  {
+    icon: "🎨",
+    title: "Generate an image",
+    prompt: "Create a futuristic city with neon lights.",
+  },
+  {
+    icon: "✨",
+    title: "Cinematic artwork",
+    prompt: "Create a cinematic landscape with realistic lighting.",
+  },
+  {
+    icon: "📷",
+    title: "Product photography",
+    prompt: "Create one premium product photograph of a ceramic coffee mug.",
+  },
+  {
+    icon: "💡",
+    title: "Explore creative ideas",
+    prompt: "Suggest creative ideas for a product advertisement.",
+  },
+];
+
+// Observe one execution at a time; never resubmit a generation.
+async function observe(
+  initial: ChatResponse,
+  conversationId: string,
+  messageId: string,
+  setConversations: Dispatch<SetStateAction<Conversation[]>>
+) {
+  let data = initial;
+  const deadline = Date.now() + 300_000;
+  const apply = (snapshot: ChatResponse, paused = false) => {
+    const content = [snapshot.message, snapshot.executionError,
+      snapshot.retryInputRequestId ? "Input retry required. Check the Agent before resubmitting." : undefined,
+      paused ? "Observation paused. The remote execution may still be running." : undefined
+    ].filter(Boolean).join("\n\n");
+    setConversations(previous => previous.map(c => c.id !== conversationId ? c : {
+      ...c, responseId: snapshot.responseId ?? c.responseId,
+      agentConversationId: snapshot.agentConversationId ?? c.agentConversationId,
+      mode: snapshot.mode, status: snapshot.status, phase: snapshot.phase,
+      pendingInputs: snapshot.pendingInputs ?? [], observationPaused: paused,
+      retryInputRequestId: snapshot.retryInputRequestId,
+      messages: c.messages.map(m => m.id !== messageId ? m : {
+        ...m, content, media: snapshot.media, status: snapshot.status,
+        pendingInputs: snapshot.pendingInputs, mode: snapshot.mode
+      })
+    }));
+  };
+  apply(data);
+  const running = (d: ChatResponse) => !d.retryInputRequestId &&
+    !(d.pendingInputs?.length) && d.phase !== "waiting_for_input" &&
+    (d.status === "queued" || d.status === "in_progress" || d.phase === "cancelling");
+  while (running(data)) {
+    if (!data.responseId || Date.now() >= deadline) { apply(data, true); return; }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (Date.now() >= deadline) { apply(data, true); return; }
+    try {
+      const request: AgentStatusRequest = { conversationId, responseId: data.responseId };
+      const response = await fetch("/api/chat/status", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request), cache: "no-store",
+        signal: AbortSignal.timeout(Math.min(15000, Math.max(1, deadline - Date.now())))
+      });
+      const next: ChatResponse = await response.json();
+      if (!response.ok || next.mode !== data.mode || next.responseId !== data.responseId ||
+          next.conversationId !== conversationId || typeof next.message !== "string") {
+        throw new Error("Status retrieval failed.");
+      }
+      if (next.sequenceNumber !== undefined && data.sequenceNumber !== undefined && next.sequenceNumber < data.sequenceNumber) continue;
+      data = next;
+      apply(data);
+    } catch { apply(data, true); return; }
+  }
+  if (data.phase === "waiting_for_input" && !data.pendingInputs?.length) apply(data, true);
+}
 
 export default function Home() {
+  const [conversations, setConversations] = useState<
+    Conversation[]
+  >([]);
+
+  const [activeConversationId, setActiveConversationId] =
+    useState<string>();
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [configuredMode, setConfiguredMode] = useState<AgentMode>();
+  const [configError, setConfigError] = useState(false);
+  const requestInProgress = useRef(false);
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [authError, setAuthError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const canUseWorkspace = authenticated === true && !loggingOut;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function checkSession() {
+      try {
+        const response = await fetch("/api/auth/session", {
+          cache: "no-store", signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok || typeof data.authenticated !== "boolean") {
+          throw new Error("Session check failed.");
+        }
+        if (!controller.signal.aborted) {
+          setAuthenticated(data.authenticated);
+          setAuthError("");
+          if (!data.authenticated) {
+            setConversations([]);
+            setActiveConversationId(undefined);
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setAuthenticated(false);
+          setAuthError("Unable to verify session. Refresh or sign in again.");
+        }
+      }
+    }
+    void checkSession();
+    const interval = window.setInterval(checkSession, 30000);
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, []);
+
+  async function handleLogout() {
+    if (loggingOut || requestInProgress.current) return;
+    setLoggingOut(true);
+    setAuthError("");
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok || data.success !== true) throw new Error();
+      window.location.replace("/");
+    } catch {
+      setAuthError("Logout failed. Please try again.");
+      setLoggingOut(false);
+    }
+  }
+
+  // Find the currently selected conversation
+  const activeConversation = conversations.find(
+    (conversation) =>
+      conversation.id === activeConversationId
+  );
+
+  const messages = canUseWorkspace ? activeConversation?.messages ?? [] : [];
+
+  const currentMode = activeConversation?.mode ?? configuredMode;
+  const modeLabel = currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/config", { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok || (data.mode !== "mock" && data.mode !== "live")) throw new Error("Mode unavailable");
+        setConfiguredMode(data.mode);
+      })
+      .catch(() => { if (!controller.signal.aborted) setConfigError(true); });
+    return () => controller.abort();
+  }, []);
+
+  const pendingInputs =
+    activeConversation?.pendingInputs ?? [];
+
+  const hasPendingInputs = pendingInputs.length > 0;
+
+  // Automatically scroll to the latest message
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const frame = requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [conversations, activeConversationId, isLoading]);
+
+  // Start a new conversation
+  const handleNewChat = () => {
+    if (requestInProgress.current) return;
+
+    setActiveConversationId(undefined);
+    setSidebarOpen(false);
+  };
+
+  // Open an existing conversation
+  const handleSelectConversation = (id: string) => {
+    if (requestInProgress.current) return;
+
+    setActiveConversationId(id);
+    setSidebarOpen(false);
+  };
+
+  // Process a user message
+  const handleSend = async (content: string) => {
+    const prompt = content.trim();
+
+    // Prevent empty, overlapping or blocked requests
+    if (
+      !canUseWorkspace ||
+      !configuredMode ||
+      !prompt ||
+      prompt.length > 4000 ||
+      requestInProgress.current ||
+      hasPendingInputs || activeConversation?.observationPaused || activeConversation?.retryInputRequestId
+    ) {
+      return;
+    }
+
+    requestInProgress.current = true;
+
+    // Reuse the local conversation ID
+    const conversationId =
+      activeConversationId ?? crypto.randomUUID();
+
+    // Retrieve the existing fal Agent conversation ID
+    const agentConversationId =
+      activeConversation?.agentConversationId;
+
+    const userMessage: ChatMessageType = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: prompt,
+      timestamp: new Date().toISOString(),
+    };
+
+    // Create or update the conversation
+    setConversations((previous) => {
+      const existing = previous.find(
+        (conversation) =>
+          conversation.id === conversationId
+      );
+
+      if (existing) {
+        return previous.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: [
+                  ...conversation.messages,
+                  userMessage,
+                ],
+              }
+            : conversation
+        );
+      }
+
+      return [
+        {
+          id: conversationId,
+          title: prompt.slice(0, 40),
+          messages: [userMessage],
+        },
+        ...previous,
+      ];
+    });
+
+    setActiveConversationId(conversationId);
+    setIsLoading(true);
+
+    try {
+      // Prepare the backend request
+      const chatRequest: ChatRequest = {
+        message: prompt,
+        conversationId,
+        agentConversationId,
+      };
+
+      // Send the request to our backend API
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(chatRequest),
+      });
+
+      // Parse the backend response
+      const data: ChatResponse = await response.json();
+
+      // Handle unsuccessful HTTP responses
+      if (!response.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "Unable to process your request."
+        );
+      }
+
+      // Validate essential response fields
+      if (
+        typeof data.message !== "string" ||
+        (data.mode !== "mock" && data.mode !== "live")
+      ) {
+        throw new Error("Invalid Agent response.");
+      }
+
+      // Create the assistant message
+      const assistantMessage: ChatMessageType = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: data.message,
+        media: data.media,
+        mode: data.mode,
+        status: data.status,
+        pendingInputs: data.pendingInputs,
+        timestamp: new Date().toISOString(),
+      };
+
+      // Store the response and Agent conversation details
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+
+                agentConversationId:
+                  data.mode === "live"
+                    ? data.agentConversationId ??
+                      conversation.agentConversationId
+                    : undefined,
+
+                responseId: data.responseId,
+
+                mode: data.mode,
+
+                status: data.status,
+
+                phase: data.phase,
+
+                pendingInputs:
+                  data.pendingInputs ?? [],
+
+                messages: [
+                  ...conversation.messages,
+                  assistantMessage,
+                ],
+              }
+            : conversation
+        )
+      );
+
+      await observe(data, conversationId, assistantMessage.id, setConversations);
+    } catch (error) {
+      // Display handled request errors in chat without triggering the dev overlay.
+      console.warn("Chat request unsuccessful:", error instanceof Error ? error.message : "Unknown error");
+
+      const errorMessage: ChatMessageType = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content:
+          error instanceof Error
+            ? error.message
+            : "Unable to process your request. Please try again.",
+        timestamp: new Date().toISOString(),
+      };
+
+      // Add the error message to the conversation
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: [
+                  ...conversation.messages,
+                  errorMessage,
+                ],
+              }
+            : conversation
+        )
+      );
+
+    } finally {
+      requestInProgress.current = false;
+      setIsLoading(false);
+    }
+  };
+
+  // Submit a clarification answer or explicit approval decision
+  const handleAgentAnswer = async (
+    inputRequestId: string,
+    answer: AgentAnswer
+  ) => {
+    if (!canUseWorkspace || requestInProgress.current || !activeConversation) return;
+
+    const { id: conversationId, responseId, mode } = activeConversation;
+
+    if ((mode !== "live" && mode !== "mock") || !responseId) return;
+    if (!pendingInputs.some((input) => input.id === inputRequestId)) return;
+
+    requestInProgress.current = true;
+    setIsLoading(true);
+
+    try {
+      const answerRequest: AgentAnswerRequest = {
+        conversationId,
+        responseId,
+        inputRequestId,
+        answer,
+      };
+
+      const response = await fetch("/api/chat/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(answerRequest),
+      });
+
+      const data: ChatResponse = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to submit your answer.");
+      }
+
+      if (typeof data.message !== "string" || data.mode !== mode) {
+        throw new Error("Invalid Agent answer response.");
+      }
+
+      const userMessage: ChatMessageType = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: answer.kind === "approval"
+          ? (answer.decision === "approve" ? "Approved." : "Rejected.")
+          : "Clarification answers submitted.",
+        timestamp: new Date().toISOString(),
+      };
+
+      const assistantMessage: ChatMessageType = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: data.message,
+        media: data.media,
+        mode: data.mode,
+        status: data.status,
+        pendingInputs: data.pendingInputs,
+        timestamp: new Date().toISOString(),
+      };
+
+      setConversations((previous) => previous.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              agentConversationId: data.agentConversationId ?? conversation.agentConversationId,
+              responseId: data.responseId ?? responseId,
+              mode: data.mode,
+              status: data.status,
+              phase: data.phase,
+              pendingInputs: data.pendingInputs ?? [],
+              messages: [...conversation.messages, userMessage, assistantMessage],
+            }
+          : conversation
+      ));
+      await observe(data, conversationId, assistantMessage.id, setConversations);
+    } catch (error) {
+      // Handled answer errors are displayed in chat.
+      console.warn("Agent answer request unsuccessful:", error instanceof Error ? error.message : "Unknown error");
+      const errorMessage: ChatMessageType = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: error instanceof Error ? error.message : "Unable to submit your answer.",
+        timestamp: new Date().toISOString(),
+      };
+
+      // Preserve pending requests so the user can retry.
+      setConversations((previous) => previous.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, messages: [...conversation.messages, errorMessage] }
+          : conversation
+      ));
+    } finally {
+      requestInProgress.current = false;
+      setIsLoading(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+
+      {/* Mobile sidebar overlay */}
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="Close sidebar"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+      )}
+
+      {/* Responsive sidebar */}
+      <div
+        id="app-sidebar"
+        className={`fixed inset-y-0 left-0 z-40 h-full transition-transform duration-200 md:static md:shrink-0 md:translate-x-0 ${
+          sidebarOpen
+            ? "visible translate-x-0"
+            : "invisible -translate-x-full md:visible"
+        }`}
+      >
+        <Sidebar
+          onNewChat={handleNewChat}
+          conversations={canUseWorkspace ? conversations : []}
+          activeConversationId={activeConversationId}
+          onSelectConversation={handleSelectConversation}
+          mode={currentMode}
+          isLoading={isLoading}
+        />
+      </div>
+
+      {/* Main workspace */}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+
+        {/* Header */}
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
+
+          <div className="flex min-w-0 items-center gap-3">
+
+            {/* Mobile menu button */}
+            <button
+              type="button"
+              aria-label="Open sidebar"
+              aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-lg border border-border p-2 text-muted hover:bg-surface md:hidden"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold">
+                Creative Workspace
+              </h2>
+
+              <p className="mt-1 text-xs text-muted">
+                Imagine. Create. Refine.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+          {/* Dynamic execution mode */}
+          <span
+            className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] ${
+              currentMode === "live"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-400"
+            }`}
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                currentMode === "live"
+                  ? "bg-emerald-400"
+                  : "bg-amber-400"
+              }`}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+            {modeLabel}
+          </span>
+          {authenticated === null ? (
+            <span className="text-xs text-muted">Checking session…</span>
+          ) : authenticated ? (
+            <button type="button" onClick={handleLogout}
+              disabled={loggingOut || isLoading}
+              className="rounded-lg border border-border px-3 py-2 text-xs font-medium hover:bg-surface disabled:opacity-50">
+              {loggingOut ? "Signing out…" : "Logout"}
+            </button>
+          ) : (
+            <a href="/login" className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">Login</a>
+          )}
+          </div>
+        </header>
+        {authError && <p role="alert" className="p-2 text-center text-xs text-amber-400">{authError}</p>}
+
+        {/* Conversation area */}
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+
+          {messages.length === 0 ? (
+
+            /* Welcome screen */
+            <div className="flex min-h-full items-center justify-center px-4 py-5 sm:px-6">
+              <div className="w-full max-w-2xl text-center">
+
+                {/* Application symbol */}
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-3xl text-accent-light">
+                  ✦
+                </div>
+
+                <p className="mb-2 text-xs font-medium uppercase tracking-widest text-accent-light">
+                  Your AI Creative Agent
+                </p>
+
+                <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                  What will you create today?
+                </h1>
+
+                <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-muted">
+                  Create original images and refine them through natural conversation.
+                </p>
+
+                {/* Prompt suggestion cards */}
+                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion.title}
+                      type="button"
+                      onClick={() =>
+                        handleSend(suggestion.prompt)
+                      }
+                      disabled={!canUseWorkspace || isLoading || !configuredMode}
+                      className="group rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-accent/60 hover:bg-accent/5 disabled:opacity-50"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover text-lg">
+                          {suggestion.icon}
+                        </span>
+
+                        <h3 className="text-sm font-semibold transition-colors group-hover:text-accent-light">
+                          {suggestion.title}
+                        </h3>
+                      </div>
+
+                      <p className="mt-2 text-xs leading-relaxed text-muted">
+                        {suggestion.prompt}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <p className="mt-5 text-[11px] text-muted">
+                  Powered by fal Agent SDK · CreativeFlow AI V1.0
+                </p>
+              </div>
+            </div>
+          ) : (
+
+            /* Active conversation */
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-6 pb-10 sm:px-6">
+
+              {messages.map((message) => (
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                />
+              ))}
+
+              {/* Processing indicator */}
+              {isLoading && (
+                <div
+                  role="status"
+                  className="flex items-center gap-3"
+                >
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-xl text-accent-light">
+                    ✦
+                  </div>
+
+                  <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent/20 border-t-accent-light" />
+
+                    <span className="text-sm text-muted">
+                      {activeConversation?.status === "queued" ? "Waiting in queue..." : "Processing your request..."}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Agent execution status */}
+              {!isLoading &&
+                activeConversation?.status && (
+                  <div className="rounded-lg border border-border bg-surface px-4 py-3 text-xs text-muted">
+
+                    <p>
+                      Agent status:{" "}
+                      <span className="font-medium text-accent-light">
+                        {hasPendingInputs ? "Waiting for your input" : activeConversation.status.replaceAll("_", " ")}
+                      </span>
+                    </p>
+
+                    {activeConversation.phase && (
+                      <p className="mt-1">
+                        Phase: {activeConversation.phase.replaceAll("_", " ")}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+              {/* Pending Agent input requests */}
+              {hasPendingInputs && (
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-amber-400">
+                    Additional input required
+                  </h3>
+
+                  {pendingInputs.map((input) => (
+                    <AgentInputCard
+                      key={`${activeConversationId}-${activeConversation?.responseId}-${input.id}`}
+                      input={input}
+                      mode={currentMode === "live" || currentMode === "mock" ? currentMode : undefined}
+                      isLoading={isLoading || Boolean(activeConversation?.observationPaused || activeConversation?.retryInputRequestId) || (currentMode !== "live" && currentMode !== "mock") || !activeConversation?.responseId}
+                      onSubmit={handleAgentAnswer}
+                    />
+                  ))}
+
+                  {currentMode === "mock" && (
+                    <p className="text-xs text-muted">
+                      Mock simulation only. No external API calls or AI generation.
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={handleNewChat}
+                    className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent-light hover:bg-accent/20 disabled:opacity-50"
+                  >
+                    Start a new chat
+                  </button>
+                </div>
+              )}
+
+              
+            </div>
+          )}
         </div>
+
+        {configError && !configuredMode && (
+          <p role="alert" className="border-t border-border p-3 text-center text-sm text-amber-400">
+            Unable to confirm the server mode. Refresh after checking the server configuration.
+          </p>
+        )}
+        {/* Prompt input */}
+        {!canUseWorkspace ? (
+          <div className="border-t border-border p-5 text-center text-sm text-muted">
+            {authenticated === null ? "Checking your session…" : loggingOut ? "Signing out…" : (
+              <>Please <a href="/login" className="font-medium text-accent-light underline">log in</a> to generate and edit images.</>
+            )}
+          </div>
+        ) : activeConversation?.observationPaused || activeConversation?.retryInputRequestId ? (
+          <div className="border-t border-border p-4 text-center text-sm text-muted">
+            Observation paused. Check the existing execution before starting another request.
+            <button type="button" onClick={handleNewChat} className="ml-3 text-accent-light underline">Start a new chat</button>
+          </div>
+        ) : hasPendingInputs ? (
+          <div className="border-t border-border px-4 py-4 text-center text-sm text-muted">
+            Complete the questions or approval above to continue.
+          </div>
+        ) : (
+          <ChatInput
+            onSend={handleSend}
+            isLoading={isLoading || !configuredMode}
+          />
+        )}
       </main>
     </div>
   );

@@ -1,26 +1,164 @@
+
 @import "tailwindcss";
 
+/* ========================================
+   CreativeFlow AI — Global Theme
+   ======================================== */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+
+  /* Background and text */
+  --background: #09090b;
+  --foreground: #fafafa;
+
+  /* Cyan / Teal accent colours */
+  --accent: #0891b2;
+  --accent-hover: #0e7490;
+  --accent-light: #22d3ee;
+  --accent-muted: #a5f3fc;
+
+  /* Surface colours */
+  --surface: #18181b;
+  --surface-hover: #27272a;
+
+  /* Border colours */
+  --border: #27272a;
+  --border-light: #3f3f46;
+
+  /* Secondary text */
+  --muted: #a1a1aa;
 }
+
+/* ========================================
+   Tailwind CSS Theme Configuration
+   ======================================== */
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-light: var(--accent-light);
+  --color-accent-muted: var(--accent-muted);
+
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+
+  --color-border: var(--border);
+  --color-border-light: var(--border-light);
+
+  --color-muted: var(--muted);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* ========================================
+   Global Layout
+   ======================================== */
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, sans-serif;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ========================================
+   Interactive Elements
+   ======================================== */
+
+button:not(:disabled),
+a {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+button,
+textarea,
+input {
+  font-family: inherit;
+}
+
+/* ========================================
+   Keyboard Accessibility
+   ======================================== */
+
+:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 3px;
+}
+
+/* ========================================
+   Text Selection
+   ======================================== */
+
+::selection {
+  background: var(--accent-hover);
+  color: #ffffff;
+}
+
+/* ========================================
+   Custom Dark Scrollbar
+   ======================================== */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3f3f46 transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
+/* ========================================
+   Media Elements
+   ======================================== */
+
+img,
+video {
+  max-width: 100%;
+}
+
+/* ========================================
+   Reduced Motion Accessibility
+   ======================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
