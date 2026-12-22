@@ -4,6 +4,7 @@ import { runMockAgent } from "@/lib/mock-agent";
 import { runFalAgent } from "@/lib/fal-agent";
 import { authenticateRequest, requireLiveAuthorization } from "@/lib/api-auth";
 import { validateImageContent } from "@/lib/image-validation";
+import { archiveChatResponse } from "@/lib/archive-chat-media";
 import { MAX_IMAGE_SIZE } from "@/lib/types";
 import { isModelSelection, getModelById } from "@/lib/models";
 
@@ -89,6 +90,15 @@ export async function POST(request: NextRequest) {
 
     const session = auth.session;
     const mode = auth.mode;
+
+    // A stale browser state must not send a request for a different account.
+    const expectedUserId = request.headers.get("X-CreativeFlow-User");
+    if (expectedUserId !== null && expectedUserId !== session.userId) {
+      return NextResponse.json(
+        { error: "Account changed. Please refresh." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
     // SECURITY: Apply account-level chat rate limit
     const chatRateLimit = await checkRateLimit(
@@ -382,7 +392,15 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      return NextResponse.json(response, {
+      // Mock execution never calls fal. Only the user's validated original
+      // attachment is archived to the account's private Blob storage here.
+      const archivedResponse = await archiveChatResponse(
+        session.userId,
+        response,
+        imageFile
+      );
+
+      return NextResponse.json(archivedResponse, {
         status: response.error ? 400 : 200,
         headers: {
           "Cache-Control": "no-store",
@@ -508,7 +526,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json(response, {
+    // Archive only after successful ownership registration. Failures
+    // are reported through storageWarning without losing the Agent result.
+    const archivedResponse = await archiveChatResponse(
+      session.userId,
+      response,
+      imageFile
+    );
+
+    return NextResponse.json(archivedResponse, {
       status: 200,
       headers: {
         "Cache-Control": "no-store",

@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from "next/server";
 
 import { answerFalAgent } from "@/lib/fal-agent";
@@ -8,6 +7,7 @@ import {
   requireLiveAuthorization,
 } from "@/lib/api-auth";
 import { claimPendingInput } from "@/lib/input-security";
+import { archiveChatResponse } from "@/lib/archive-chat-media";
 
 import {
   checkRateLimit,
@@ -165,6 +165,15 @@ export async function POST(request: NextRequest) {
 
     const session = auth.session;
     const mode = auth.mode;
+
+    // Reject submissions from a stale account context.
+    const expectedUserId = request.headers.get("X-CreativeFlow-User");
+    if (expectedUserId !== null && expectedUserId !== session.userId) {
+      return NextResponse.json(
+        { error: "Account changed. Please refresh." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
     // SECURITY: Account-level answer rate limit
     const answerRateLimit = await checkRateLimit(
@@ -462,7 +471,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json(response, {
+    // Archive completed live images only after trusted execution registration.
+    // Do not retry Agent execution if image archival fails.
+    const archivedResponse = await archiveChatResponse(
+      session.userId,
+      response
+    );
+
+    return NextResponse.json(archivedResponse, {
       status: 200,
 
       headers: {

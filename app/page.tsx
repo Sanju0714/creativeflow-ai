@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { validateImageFile } from "@/lib/image-validation";
 import { isModelSelection, type ModelSelection } from "@/lib/models";
+import { isOwnedImageStorageId, storedImageUrl } from "@/lib/types";
 import { runGuestAgent, runGuestAgentAnswer, retrieveGuestAgent, clearGuestAgent } from "@/lib/guest-agent";
 import Sidebar from "@/components/Sidebar";
 import ChatInput from "@/components/ChatInput";
@@ -17,12 +18,16 @@ import type {
   ChatMessage as ChatMessageType,
   ChatRequest,
   ImageAttachment,
+  MediaAsset,
   ChatResponse,
   AgentMode,
   PendingInput,
   AgentAnswer,
   AgentAnswerRequest,
   AgentStatusRequest,
+  SavedConversation,
+  SavedChatMessage,
+  ConversationSummary,
 } from "@/lib/types";
 
 // Store each conversation independently
@@ -38,6 +43,176 @@ interface Conversation {
   pendingInputs?: PendingInput[];
   observationPaused?: boolean;
   retryInputRequestId?: string;
+  // Restored transcripts are view-only; no old execution IDs are reused.
+  restored?: boolean;
+}
+
+// History is separate from session-scoped Agent execution.
+interface HistorySnapshot {
+  id: string;
+  title: string;
+  mode: AgentMode;
+  messages: SavedChatMessage[];
+}
+
+interface HistoryContext {
+  userId: string;
+  revisions: Map<string, number>;
+  fingerprints: Map<string, string>;
+  failed: Map<string, string>;
+  conflicts: Set<string>;
+  running: boolean;
+}
+
+// Never persist blob URLs, raw image bytes, pending approvals or Agent IDs.
+function historySnapshot(conversation: Conversation): HistorySnapshot | null {
+  if (conversation.restored || !conversation.mode || !conversation.messages.length) return null;
+
+  return {
+    id: conversation.id,
+    title: conversation.title,
+    mode: conversation.mode,
+    messages: conversation.messages.map((message): SavedChatMessage => ({
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      timestamp: message.timestamp,
+      selectedModel: message.selectedModel,
+      mode: message.mode,
+      status: message.status,
+      ...(message.attachment ? {
+        attachment: {
+          id: message.attachment.id,
+          name: message.attachment.name,
+          mimeType: message.attachment.mimeType,
+          size: message.attachment.size,
+          storageId: message.attachment.storageId,
+        },
+      } : {}),
+      ...(message.media?.length ? {
+        media: message.media.map(asset => ({
+          type: asset.type,
+          model: asset.model,
+          storageId: asset.storageId,
+        })),
+      } : {}),
+    })),
+  };
+}
+
+// The mock Agent uses this existing public, static sample.
+// It needs no private Blob upload or fal credits.
+const MOCK_SAMPLE_IMAGE = "/mock/sample-image.svg";
+
+// Keep the current image preview unchanged. The owned storage reference
+// is used to restore the image after signing in again.
+function displayMedia(
+  media: MediaAsset[] | undefined,
+  userId?: string
+): MediaAsset[] | undefined {
+  return media?.map(asset => {
+    if (userId && isOwnedImageStorageId(asset.storageId, userId, "generated")) {
+      return asset;
+    }
+    return { ...asset, storageId: undefined };
+  });
+}
+
+// Restore the account's transcript and its saved images. Never use arbitrary
+// URLs from the saved history or restore an old executable approval.
+function restoreConversation(saved: SavedConversation): Conversation {
+  return {
+    id: saved.id,
+    title: saved.title,
+    mode: saved.mode,
+    restored: true,
+    messages: saved.messages.map((message): ChatMessageType => {
+      const storedAttachment = message.attachment;
+      const attachment: ImageAttachment | undefined =
+        storedAttachment &&
+        isOwnedImageStorageId(storedAttachment.storageId, saved.userId, "upload")
+          ? {
+              ...storedAttachment,
+              previewUrl: storedImageUrl(storedAttachment.storageId),
+            }
+          : undefined;
+
+      const media: MediaAsset[] = Array.isArray(message.media)
+        ? message.media.flatMap((asset): MediaAsset[] => {
+            if (asset.type !== "image") return [];
+
+            if (isOwnedImageStorageId(asset.storageId, saved.userId, "generated")) {
+              return [{
+                type: "image",
+                url: storedImageUrl(asset.storageId),
+                model: asset.model,
+                storageId: asset.storageId,
+              }];
+            }
+
+            // All existing mock generations show the same static public sample.
+            if (saved.mode === "mock" && !asset.storageId) {
+              return [{ type: "image", url: MOCK_SAMPLE_IMAGE, model: asset.model }];
+            }
+
+            // Older live history contains metadata but no stored image bytes.
+            return [];
+          })
+        : [];
+
+      const missingGenerated = Array.isArray(message.media) &&
+        message.media.some(asset => asset.type === "image") &&
+        media.length < message.media.filter(asset => asset.type === "image").length;
+
+      return {
+        id: message.id,
+        role: message.role,
+        content: [
+          message.content,
+          storedAttachment && !attachment
+            ? `Uploaded image: ${storedAttachment.name} (preview unavailable).`
+            : undefined,
+          missingGenerated
+            ? "Some generated images were not archived."
+            : undefined,
+        ].filter(Boolean).join("\n\n"),
+        attachment,
+        media: media.length ? media : undefined,
+        timestamp: message.timestamp,
+        selectedModel: message.selectedModel,
+        mode: message.mode,
+        status: message.status,
+      };
+    }),
+  };
+}
+
+async function loadHistory(userId: string, signal: AbortSignal): Promise<Conversation[]> {
+  const headers = { "X-CreativeFlow-User": userId };
+  const response = await fetch("/api/history", {
+    cache: "no-store", credentials: "same-origin", headers, signal,
+  });
+  const data = await response.json() as { conversations?: ConversationSummary[] };
+  if (!response.ok || !Array.isArray(data.conversations)) throw new Error("History could not be loaded.");
+
+  const restored: Conversation[] = [];
+  // Limit concurrent reads while preserving the newest-first sidebar order.
+  for (let start = 0; start < data.conversations.length; start += 5) {
+    const batch = await Promise.all(data.conversations.slice(start, start + 5).map(async summary => {
+      const detail = await fetch(`/api/history/${encodeURIComponent(summary.id)}`, {
+        cache: "no-store", credentials: "same-origin", headers, signal,
+      });
+      const body = await detail.json() as { conversation?: SavedConversation };
+      const saved = body.conversation;
+      if (!detail.ok || !saved || saved.userId !== userId ||
+          saved.id !== summary.id || !Array.isArray(saved.messages)) {
+        throw new Error("History could not be restored.");
+      }
+      return restoreConversation(saved);
+    }));
+    restored.push(...batch);
+  }
+  return restored;
 }
 
 // Suggested creative prompts
@@ -71,13 +246,16 @@ async function observe(
   messageId: string,
   setConversations: Dispatch<SetStateAction<Conversation[]>>,
   guest: boolean,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  userId?: string
 ) {
   let data = initial;
   const deadline = Date.now() + 300_000;
+  const storageWarnings = new Set<string>();
   const apply = (snapshot: ChatResponse, paused = false) => {
     if (!isCurrent()) return;
-    const content = [snapshot.message, snapshot.executionError,
+    if (snapshot.storageWarning) storageWarnings.add(snapshot.storageWarning);
+    const content = [snapshot.message, snapshot.executionError, ...storageWarnings,
       snapshot.retryInputRequestId ? "Input retry required. Check the Agent before resubmitting." : undefined,
       paused ? "Observation paused. The remote execution may still be running." : undefined
     ].filter(Boolean).join("\n\n");
@@ -88,7 +266,7 @@ async function observe(
       pendingInputs: snapshot.pendingInputs ?? [], observationPaused: paused,
       retryInputRequestId: snapshot.retryInputRequestId,
       messages: c.messages.map(m => m.id !== messageId ? m : {
-        ...m, content, media: snapshot.media, status: snapshot.status,
+        ...m, content, media: displayMedia(snapshot.media, userId), status: snapshot.status,
         pendingInputs: snapshot.pendingInputs, mode: snapshot.mode
       })
     }));
@@ -105,9 +283,11 @@ async function observe(
     try {
       const request: AgentStatusRequest = { conversationId, responseId: data.responseId };
       const response = guest ? null : await fetch("/api/chat/status", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(userId ? { "X-CreativeFlow-User": userId } : {}) },
         body: JSON.stringify(request), cache: "no-store",
-        signal: AbortSignal.timeout(Math.min(15000, Math.max(1, deadline - Date.now())))
+        // A completed response may need a little extra time to archive its image.
+        signal: AbortSignal.timeout(Math.min(60000, Math.max(1, deadline - Date.now())))
       });
       const next: ChatResponse = response ? await response.json() : await retrieveGuestAgent(request);
       if ((response && !response.ok) || next.error || next.mode !== data.mode || next.responseId !== data.responseId ||
@@ -152,6 +332,13 @@ export default function Home() {
   const [loggingOut, setLoggingOut] = useState(false);
   const identity = useRef<string | null>(null);
   const generation = useRef(0);
+  const historyContext = useRef<HistoryContext | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadError, setHistoryLoadError] = useState("");
+  const [historySaving, setHistorySaving] = useState(false);
+  const [historySaveError, setHistorySaveError] = useState("");
+  const [historySaved, setHistorySaved] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
   const guest = authenticated === false && !authError;
   const canUseWorkspace = authenticated !== null && !authError && !loggingOut;
 
@@ -160,7 +347,10 @@ export default function Home() {
     const controller = new AbortController();
     // Capture the ref object, not its numeric value, so cleanup invalidates the latest epoch.
     const generationRef = generation;
+    let checkingSession = false;
     async function checkSession() {
+      if (checkingSession) return;
+      checkingSession = true;
       try {
         const response = await fetch("/api/auth/session", {
           cache: "no-store", signal: controller.signal,
@@ -176,6 +366,40 @@ export default function Home() {
           if (identity.current !== nextIdentity) {
             generation.current++;
             identity.current = nextIdentity;
+            historyContext.current = data.authenticated ? {
+              userId: data.user.id,
+              revisions: new Map(),
+              fingerprints: new Map(),
+              failed: new Map(),
+              conflicts: new Set(),
+              running: false,
+            } : null;
+            setHistoryLoading(data.authenticated);
+            setHistoryLoadError("");
+            setHistorySaveError("");
+            setHistorySaving(false);
+            setHistorySaved(false);
+            const context = historyContext.current;
+            const epoch = generation.current;
+            if (context) {
+              // Restore once per account/mode change, not on every session poll.
+              void loadHistory(context.userId, controller.signal)
+                .then(restored => {
+                  if (controller.signal.aborted || generation.current !== epoch ||
+                      historyContext.current !== context) return;
+                  setConversations(previous => [...previous.filter(c => !c.restored), ...restored]);
+                })
+                .catch(() => {
+                  if (!controller.signal.aborted && generation.current === epoch &&
+                      historyContext.current === context) {
+                    setHistoryLoadError("Could not load saved chats. Refresh to retry. New chats can still be saved.");
+                  }
+                })
+                .finally(() => {
+                  if (!controller.signal.aborted && generation.current === epoch &&
+                      historyContext.current === context) setHistoryLoading(false);
+                });
+            }
             clearGuestAgent();
             for (const url of attachmentUrls.current) URL.revokeObjectURL(url);
             attachmentUrls.current.clear();
@@ -194,6 +418,12 @@ export default function Home() {
         if (!controller.signal.aborted) {
           generation.current++;
           identity.current = null;
+          historyContext.current = null;
+          setHistoryLoading(false);
+          setHistoryLoadError("");
+          setHistorySaveError("");
+          setHistorySaving(false);
+          setHistorySaved(false);
           clearGuestAgent();
           for (const url of attachmentUrls.current) URL.revokeObjectURL(url);
           attachmentUrls.current.clear();
@@ -207,6 +437,8 @@ export default function Home() {
           setConfigError(true);
           setAuthError("Unable to verify session. Refresh or sign in again.");
         }
+      } finally {
+        checkingSession = false;
       }
     }
     void checkSession();
@@ -219,8 +451,101 @@ export default function Home() {
     };
   }, []);
 
+  // Save only after a turn stops processing. Polling snapshots do not
+  // individually trigger database writes. Each conversation has its own revision.
+  useEffect(() => {
+    const context = historyContext.current;
+    if (!authenticated || authError || historyLoading || historySaving ||
+        loggingOut || isLoading || !configuredMode || !context || context.running) return;
+
+    const work = conversations.flatMap(conversation => {
+      const snapshot = historySnapshot(conversation);
+      if (!snapshot || snapshot.mode !== configuredMode ||
+          context.conflicts.has(snapshot.id)) return [];
+      const fingerprint = JSON.stringify(snapshot);
+      if (context.fingerprints.get(snapshot.id) === fingerprint ||
+          context.failed.get(snapshot.id) === fingerprint) return [];
+      return [{ snapshot, fingerprint }];
+    });
+    if (!work.length) return;
+
+    const epoch = generation.current;
+    const current = () => generation.current === epoch && historyContext.current === context;
+    const timer = window.setTimeout(() => {
+      if (!current() || context.running || requestInProgress.current) return;
+      context.running = true;
+      setHistorySaving(true);
+      void (async () => {
+        try {
+          for (const { snapshot, fingerprint } of work) {
+            if (!current()) return;
+            const expectedRevision = context.revisions.get(snapshot.id) ?? 0;
+            try {
+              const response = await fetch("/api/history", {
+                method: "POST",
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-CreativeFlow-User": context.userId,
+                },
+                body: JSON.stringify({ ...snapshot, expectedRevision }),
+                signal: AbortSignal.timeout(15000),
+              });
+              const data = await response.json() as { conversation?: SavedConversation; error?: string; code?: string };
+              if (!current()) return;
+              if (!response.ok) {
+                if (response.status === 409) context.conflicts.add(snapshot.id);
+                throw new Error(response.status === 409
+                  ? "A saved chat changed elsewhere. Refresh to load its latest revision; local changes were not overwritten."
+                  : data.error || "Could not save chat.");
+              }
+              const saved = data.conversation;
+              if (!saved || saved.userId !== context.userId || saved.id !== snapshot.id ||
+                  saved.mode !== snapshot.mode || saved.revision !== expectedRevision + 1) {
+                throw new Error("Unexpected history response. Refresh before retrying.");
+              }
+              context.revisions.set(snapshot.id, saved.revision);
+              context.fingerprints.set(snapshot.id, fingerprint);
+              context.failed.delete(snapshot.id);
+              setHistorySaved(true);
+            } catch (error) {
+              if (!current()) return;
+              context.failed.set(snapshot.id, fingerprint);
+              setHistorySaveError(error instanceof Error ? error.message : "Could not save chat.");
+            }
+          }
+          if (current() && context.failed.size === 0 && context.conflicts.size === 0) {
+            setHistorySaveError("");
+          }
+        } finally {
+          context.running = false;
+          if (current()) setHistorySaving(false);
+        }
+      })();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authenticated, authError, configuredMode, conversations, historyLoading,
+    historySaving, historyRetry, isLoading, loggingOut]);
+
+  function retryHistorySave() {
+    const context = historyContext.current;
+    if (!context || context.running) return;
+    // A stale revision must never be blindly retried.
+    for (const id of context.failed.keys()) {
+      if (!context.conflicts.has(id)) context.failed.delete(id);
+    }
+    setHistoryRetry(previous => previous + 1);
+  }
+
   async function handleLogout() {
-    if (loggingOut || requestInProgress.current) return;
+    if (loggingOut || requestInProgress.current || historyContext.current?.running) return;
+    const context = historyContext.current;
+    const unsaved = conversations.some(conversation => {
+      const snapshot = historySnapshot(conversation);
+      return snapshot && context?.fingerprints.get(snapshot.id) !== JSON.stringify(snapshot);
+    });
+    if (unsaved && !window.confirm("Some chats have not been saved. Sign out anyway?")) return;
     setLoggingOut(true);
     setAuthError("");
     try {
@@ -263,7 +588,7 @@ export default function Home() {
       )
     : [];
 
-  const currentMode = activeConversation?.mode ?? configuredMode;
+  const currentMode = activeConversation?.restored ? configuredMode : activeConversation?.mode ?? configuredMode;
   const modeLabel = guest ? "Guest Demo" : currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
 
 
@@ -319,6 +644,8 @@ export default function Home() {
     if (
       !canUseWorkspace ||
       !configuredMode ||
+      historyLoading ||
+      activeConversation?.restored ||
       !prompt ||
       !isModelSelection(selectedModel) ||
       prompt.length > 4000 ||
@@ -327,6 +654,9 @@ export default function Home() {
     ) {
       return;
     }
+
+    const accountId = historyContext.current?.userId;
+    if (!guest && !accountId) return;
 
     let attachment: ImageAttachment | undefined;
     if (image) {
@@ -389,6 +719,7 @@ export default function Home() {
         {
           id: conversationId,
           title: prompt.slice(0, 40),
+          mode: configuredMode,
           messages: [userMessage],
         },
         ...previous,
@@ -431,7 +762,9 @@ export default function Home() {
           body: JSON.stringify(chatRequest),
         };
       }
-      const response = await fetch("/api/chat", requestOptions);
+      const headers = new Headers(requestOptions.headers);
+      if (accountId) headers.set("X-CreativeFlow-User", accountId);
+      const response = await fetch("/api/chat", { ...requestOptions, headers });
 
       // Parse the backend response
       data = await response.json();
@@ -455,12 +788,18 @@ export default function Home() {
         throw new Error("Invalid Agent response.");
       }
 
+      // Attach the server-confirmed durable ID to the original user message.
+      const storedAttachment = attachment && accountId &&
+        isOwnedImageStorageId(data.attachmentStorageId, accountId, "upload")
+          ? { ...attachment, storageId: data.attachmentStorageId }
+          : attachment;
+
       // Create the assistant message
       const assistantMessage: ChatMessageType = {
         id: crypto.randomUUID(),
         role: "assistant",
         content: data.message,
-        media: data.media,
+        media: displayMedia(data.media, accountId),
         mode: data.mode,
         status: data.status,
         pendingInputs: data.pendingInputs,
@@ -492,7 +831,11 @@ export default function Home() {
                   data.pendingInputs ?? [],
 
                 messages: [
-                  ...conversation.messages,
+                  ...conversation.messages.map(message =>
+                    message.id === userMessage.id && storedAttachment
+                      ? { ...message, attachment: storedAttachment }
+                      : message
+                  ),
                   assistantMessage,
                 ],
               }
@@ -500,7 +843,7 @@ export default function Home() {
         )
       );
 
-      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent);
+      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent, accountId);
     } catch (error) {
       if (!isCurrent()) return;
       // Display handled request errors in chat without triggering the dev overlay.
@@ -544,13 +887,15 @@ export default function Home() {
     inputRequestId: string,
     answer: AgentAnswer
   ) => {
-    if (!canUseWorkspace || requestInProgress.current || !activeConversation) return;
+    if (!canUseWorkspace || requestInProgress.current || !activeConversation || activeConversation.restored) return;
 
     const { id: conversationId, responseId, mode } = activeConversation;
 
     if ((mode !== "live" && mode !== "mock") || !responseId) return;
     if (!pendingInputs.some((input) => input.id === inputRequestId)) return;
 
+    const accountId = historyContext.current?.userId;
+    if (!guest && !accountId) return;
     const epoch = generation.current;
     const isCurrent = () => generation.current === epoch;
     requestInProgress.current = true;
@@ -566,7 +911,10 @@ export default function Home() {
 
       const response = guest ? null : await fetch("/api/chat/answer", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(accountId ? { "X-CreativeFlow-User": accountId } : {}),
+        },
         body: JSON.stringify(answerRequest),
       });
 
@@ -594,7 +942,7 @@ export default function Home() {
         id: crypto.randomUUID(),
         role: "assistant",
         content: data.message,
-        media: data.media,
+        media: displayMedia(data.media, accountId),
         mode: data.mode,
         status: data.status,
         pendingInputs: data.pendingInputs,
@@ -615,7 +963,7 @@ export default function Home() {
             }
           : conversation
       ));
-      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent);
+      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent, accountId);
     } catch (error) {
       if (!isCurrent()) return;
       // Handled answer errors are displayed in chat.
@@ -743,7 +1091,7 @@ export default function Home() {
             <span className="text-xs text-muted">Checking session…</span>
           ) : authenticated ? (
             <button type="button" onClick={handleLogout}
-              disabled={loggingOut || isLoading}
+              disabled={loggingOut || isLoading || historySaving}
               className="rounded-lg border border-border px-3 py-2 text-xs font-medium hover:bg-surface disabled:opacity-50">
               {loggingOut ? "Signing out…" : "Logout"}
             </button>
@@ -754,6 +1102,20 @@ export default function Home() {
         </header>
         {guest && <p className="border-b border-border px-4 py-2 text-center text-xs text-muted">Guest Demo: static previews only. Prompts and attachments stay in this browser. Chats disappear on refresh. <a href="/signup" className="text-accent-light underline">Create account</a></p>}
         {authError && <p role="alert" className="p-2 text-center text-xs text-amber-700 dark:text-amber-400">{authError}</p>}
+        {authenticated && !authError && (
+          <div className="shrink-0 border-b border-border px-4 py-1.5 text-center text-[11px] text-muted" role="status">
+            {historyLoading ? "Loading saved chats…" :
+              historySaving ? "Saving chat history…" :
+              historySaveError ? (
+                <>
+                  <span className="text-amber-700 dark:text-amber-400">{historySaveError}</span>
+                  <button type="button" onClick={retryHistorySave} className="ml-2 text-accent-light underline">Retry save</button>
+                </>
+              ) : historySaved ? "Chat history saved" :
+                "Chats and available images are saved automatically"}
+            {historyLoadError && <p className="mt-1 text-amber-700 dark:text-amber-400">{historyLoadError}</p>}
+          </div>
+        )}
 
         {showImages ? (
           <ImageGallery
@@ -798,7 +1160,7 @@ export default function Home() {
                       onClick={() =>
                         handleSend(suggestion.prompt)
                       }
-                      disabled={!canUseWorkspace || isLoading || !configuredMode}
+                      disabled={!canUseWorkspace || isLoading || !configuredMode || historyLoading}
                       className="group rounded-xl border border-border bg-surface p-2 text-left transition-colors hover:border-accent/60 hover:bg-accent/5 disabled:opacity-50"
                     >
                       <div className="flex items-center gap-2">
@@ -922,6 +1284,15 @@ export default function Home() {
             {authenticated === null ? "Checking your session…" : loggingOut ? "Signing out…" : (
               <>Please <a href="/login" className="font-medium text-accent-light underline">log in</a> to generate and edit images.</>
             )}
+          </div>
+        ) : historyLoading ? (
+          <div className="border-t border-border p-4 text-center text-xs text-muted">
+            Loading your saved chats…
+          </div>
+        ) : activeConversation?.restored ? (
+          <div className="border-t border-border p-4 text-center text-xs text-muted">
+            Saved {activeConversation.mode === "live" ? "Live" : "Mock"} chat · Read-only history. Start a new chat to continue creating.
+            <button type="button" onClick={handleNewChat} className="ml-3 font-medium text-accent-light underline">New Chat</button>
           </div>
         ) : activeConversation?.observationPaused || activeConversation?.retryInputRequestId ? (
           <div className="border-t border-border p-4 text-center text-sm text-muted">

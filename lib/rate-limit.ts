@@ -12,7 +12,9 @@ export type RateLimitCategory =
   | "answer"
   | "status"
   | "live-chat"
-  | "live-approval";
+  | "live-approval"
+  | "history-read"
+  | "history-write";
 
 // Rate-limit configuration
 interface RateLimitConfig {
@@ -67,6 +69,16 @@ const RATE_LIMITS: Record<
     limit: 5,
     windowSeconds: 86400,
   },
+
+  "history-read": {
+    limit: 60,
+    windowSeconds: 60,
+  },
+
+  "history-write": {
+    limit: 30,
+    windowSeconds: 60,
+  },
 };
 
 // Hash identifiers before storing them in Redis
@@ -90,10 +102,6 @@ function rateLimitKey(
 }
 
 // Atomic fixed-window rate limiter.
-//
-// The entire operation executes inside Redis.
-// Concurrent requests cannot independently
-// acquire the same remaining allowance.
 const RATE_LIMIT_SCRIPT = `
   local limit = tonumber(ARGV[1])
   local window = tonumber(ARGV[2])
@@ -142,7 +150,6 @@ export async function checkRateLimit(
   }
 
   const config = RATE_LIMITS[category];
-
   const redis = getRedis();
 
   const key = rateLimitKey(
@@ -162,7 +169,6 @@ export async function checkRateLimit(
     ]
   );
 
-  // Fail closed if Redis returns an unexpected result
   if (
     !Array.isArray(result) ||
     result.length !== 3 ||
@@ -205,9 +211,6 @@ export async function checkRateLimit(
 }
 
 // Check global Live Mode usage limits.
-//
-// The shared identifier prevents users from
-// resetting the allowance by logging in again.
 export async function checkLiveUsageLimit(
   category: "live-chat" | "live-approval"
 ): Promise<RateLimitResult> {
