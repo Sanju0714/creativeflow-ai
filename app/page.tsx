@@ -6,6 +6,9 @@ import Sidebar from "@/components/Sidebar";
 import ChatInput from "@/components/ChatInput";
 import ChatMessage from "@/components/ChatMessage";
 import AgentInputCard from "@/components/AgentInputCard";
+import ThemeToggle from "@/components/ThemeToggle";
+import ImageGallery from "@/components/ImageGallery";
+import type { GalleryImage } from "@/components/ImageGallery";
 
 import type {
   ChatMessage as ChatMessageType,
@@ -121,6 +124,7 @@ export default function Home() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<"chat" | "images">("chat");
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [configuredMode, setConfiguredMode] = useState<AgentMode>();
@@ -148,6 +152,7 @@ export default function Home() {
           if (!data.authenticated) {
             setConversations([]);
             setActiveConversationId(undefined);
+            setWorkspaceView("chat");
           }
         }
       } catch {
@@ -184,6 +189,27 @@ export default function Home() {
   );
 
   const messages = canUseWorkspace ? activeConversation?.messages ?? [] : [];
+  const showImages = canUseWorkspace && workspaceView === "images";
+
+  // Derive the gallery from existing assistant messages, without API calls.
+  const galleryImages: GalleryImage[] = canUseWorkspace
+    ? conversations.flatMap((conversation) =>
+        conversation.messages.flatMap((message) =>
+          message.role !== "assistant" ? [] :
+            (message.media ?? []).flatMap((asset, index) =>
+              asset.type !== "image" ? [] : [{
+                id: `${conversation.id}-${message.id}-${index}`,
+                url: asset.url,
+                conversationId: conversation.id,
+                conversationTitle: conversation.title,
+                timestamp: message.timestamp,
+                model: asset.model,
+                mode: message.mode ?? conversation.mode,
+              }]
+            )
+        )
+      )
+    : [];
 
   const currentMode = activeConversation?.mode ?? configuredMode;
   const modeLabel = currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
@@ -201,7 +227,7 @@ export default function Home() {
   }, []);
 
   const pendingInputs =
-    activeConversation?.pendingInputs ?? [];
+    canUseWorkspace ? activeConversation?.pendingInputs ?? [] : [];
 
   const hasPendingInputs = pendingInputs.length > 0;
 
@@ -210,15 +236,16 @@ export default function Home() {
     const container = scrollRef.current;
     if (!container) return;
     const frame = requestAnimationFrame(() => {
-      container.scrollTop = container.scrollHeight;
+      container.scrollTop = messages.length === 0 ? 0 : container.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [conversations, activeConversationId, isLoading]);
+  }, [conversations, activeConversationId, isLoading, workspaceView, messages.length]);
 
   // Start a new conversation
   const handleNewChat = () => {
     if (requestInProgress.current) return;
 
+    setWorkspaceView("chat");
     setActiveConversationId(undefined);
     setSidebarOpen(false);
   };
@@ -227,7 +254,15 @@ export default function Home() {
   const handleSelectConversation = (id: string) => {
     if (requestInProgress.current) return;
 
+    if (!canUseWorkspace) return;
+    setWorkspaceView("chat");
     setActiveConversationId(id);
+    setSidebarOpen(false);
+  };
+
+  const handleOpenImages = () => {
+    if (!canUseWorkspace || requestInProgress.current) return;
+    setWorkspaceView("images");
     setSidebarOpen(false);
   };
 
@@ -539,6 +574,8 @@ export default function Home() {
           conversations={canUseWorkspace ? conversations : []}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
+          onOpenImages={canUseWorkspace ? handleOpenImages : undefined}
+          isImagesActive={showImages}
           mode={currentMode}
           isLoading={isLoading}
         />
@@ -548,7 +585,7 @@ export default function Home() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
 
         {/* Header */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 sm:px-6">
 
           <div className="flex min-w-0 items-center gap-3">
 
@@ -578,22 +615,22 @@ export default function Home() {
 
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold">
-                Creative Workspace
+                {showImages ? "Creative Library" : "Creative Workspace"}
               </h2>
 
               <p className="mt-1 text-xs text-muted">
-                Imagine. Create. Refine.
+                {showImages ? "Your generated images" : "Imagine. Create. Refine."}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
           {/* Dynamic execution mode */}
           <span
             className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] ${
               currentMode === "live"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                : "border-amber-500/30 bg-amber-500/10 text-amber-400"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
             }`}
           >
             <span
@@ -606,6 +643,7 @@ export default function Home() {
 
             {modeLabel}
           </span>
+          <ThemeToggle />
           {authenticated === null ? (
             <span className="text-xs text-muted">Checking session…</span>
           ) : authenticated ? (
@@ -615,40 +653,48 @@ export default function Home() {
               {loggingOut ? "Signing out…" : "Logout"}
             </button>
           ) : (
-            <a href="/login" className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">Login</a>
+            <a href="/login" className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-foreground hover:bg-accent-hover">Login</a>
           )}
           </div>
         </header>
-        {authError && <p role="alert" className="p-2 text-center text-xs text-amber-400">{authError}</p>}
+        {authError && <p role="alert" className="p-2 text-center text-xs text-amber-700 dark:text-amber-400">{authError}</p>}
 
+        {showImages ? (
+          <ImageGallery
+            images={galleryImages}
+            onNewChat={handleNewChat}
+            onSelectConversation={handleSelectConversation}
+          />
+        ) : (
+          <>
         {/* Conversation area */}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 
           {messages.length === 0 ? (
 
             /* Welcome screen */
-            <div className="flex min-h-full items-center justify-center px-4 py-5 sm:px-6">
+            <div className="flex min-h-full items-start justify-center px-4 pt-4 pb-7 sm:px-5 sm:pt-5">
               <div className="w-full max-w-2xl text-center">
 
                 {/* Application symbol */}
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-3xl text-accent-light">
+                <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 text-2xl text-accent-light">
                   ✦
                 </div>
 
-                <p className="mb-2 text-xs font-medium uppercase tracking-widest text-accent-light">
+                <p className="mb-1 text-[11px] font-medium uppercase tracking-widest text-accent-light">
                   Your AI Creative Agent
                 </p>
 
-                <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                <h1 className="text-xl font-bold tracking-tight sm:text-[22px]">
                   What will you create today?
                 </h1>
 
-                <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-muted">
+                <p className="mx-auto mt-2 max-w-lg text-[13px] leading-snug text-muted">
                   Create original images and refine them through natural conversation.
                 </p>
 
                 {/* Prompt suggestion cards */}
-                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="mx-auto mt-4 grid w-full max-w-[540px] grid-cols-1 gap-2 sm:grid-cols-2">
                   {suggestions.map((suggestion) => (
                     <button
                       key={suggestion.title}
@@ -657,28 +703,25 @@ export default function Home() {
                         handleSend(suggestion.prompt)
                       }
                       disabled={!canUseWorkspace || isLoading || !configuredMode}
-                      className="group rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-accent/60 hover:bg-accent/5 disabled:opacity-50"
+                      className="group rounded-xl border border-border bg-surface p-2 text-left transition-colors hover:border-accent/60 hover:bg-accent/5 disabled:opacity-50"
                     >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover text-lg">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-surface-hover text-xs">
                           {suggestion.icon}
                         </span>
 
-                        <h3 className="text-sm font-semibold transition-colors group-hover:text-accent-light">
+                        <h3 className="text-xs font-semibold transition-colors group-hover:text-accent-light">
                           {suggestion.title}
                         </h3>
                       </div>
 
-                      <p className="mt-2 text-xs leading-relaxed text-muted">
+                      <p className="mt-1 text-[11px] leading-snug text-muted">
                         {suggestion.prompt}
                       </p>
                     </button>
                   ))}
                 </div>
 
-                <p className="mt-5 text-[11px] text-muted">
-                  Powered by fal Agent SDK · CreativeFlow AI V1.0
-                </p>
               </div>
             </div>
           ) : (
@@ -736,7 +779,7 @@ export default function Home() {
               {/* Pending Agent input requests */}
               {hasPendingInputs && (
                 <div className="space-y-3">
-                  <h3 className="text-sm font-semibold text-amber-400">
+                  <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-400">
                     Additional input required
                   </h3>
 
@@ -773,7 +816,7 @@ export default function Home() {
         </div>
 
         {configError && !configuredMode && (
-          <p role="alert" className="border-t border-border p-3 text-center text-sm text-amber-400">
+          <p role="alert" className="border-t border-border p-3 text-center text-sm text-amber-700 dark:text-amber-400">
             Unable to confirm the server mode. Refresh after checking the server configuration.
           </p>
         )}
@@ -798,6 +841,8 @@ export default function Home() {
             onSend={handleSend}
             isLoading={isLoading || !configuredMode}
           />
+        )}
+          </>
         )}
       </main>
     </div>

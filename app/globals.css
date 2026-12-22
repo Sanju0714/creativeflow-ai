@@ -2,33 +2,82 @@
 @import "tailwindcss";
 
 /* ========================================
-   CreativeFlow AI — Global Theme
+   CreativeFlow AI — Olive & Ivory Theme
+   Default: Light Mode
    ======================================== */
 
 :root {
+  color-scheme: light;
+
+  /* Background and text */
+  --background: #f7f6f0;
+  --foreground: #252921;
+
+  /* Olive accent colours */
+  --accent: #65754b;
+  --accent-hover: #4e5d38;
+  --accent-light: #4e5d38;
+  --accent-muted: #596746;
+  --accent-foreground: #ffffff;
+
+  /* Surface colours */
+  --surface: #ffffff;
+  --surface-hover: #eef0e6;
+
+  /* Border colours */
+  --border: #dddfd4;
+  --border-light: #c5c9ba;
+
+  /* Secondary text */
+  --muted: #656b60;
+
+  /* Scrollbar colours */
+  --scrollbar: #c5c9ba;
+  --scrollbar-hover: #a3ad95;
+}
+
+/* ========================================
+   Dark Theme — Charcoal & Sage
+   ======================================== */
+
+html[data-theme="dark"] {
   color-scheme: dark;
 
   /* Background and text */
-  --background: #09090b;
-  --foreground: #fafafa;
+  --background: #191c17;
+  --foreground: #f4f5ed;
 
-  /* Cyan / Teal accent colours */
-  --accent: #0891b2;
-  --accent-hover: #0e7490;
-  --accent-light: #22d3ee;
-  --accent-muted: #a5f3fc;
+  /* Sage accent colours */
+  --accent: #a3b18a;
+  --accent-hover: #b5c39c;
+  --accent-light: #b5c39c;
+  --accent-muted: #c4cfb1;
+  --accent-foreground: #191c17;
 
   /* Surface colours */
-  --surface: #18181b;
-  --surface-hover: #27272a;
+  --surface: #252921;
+  --surface-hover: #30372a;
 
   /* Border colours */
-  --border: #27272a;
-  --border-light: #3f3f46;
+  --border: #363d30;
+  --border-light: #4b5542;
 
   /* Secondary text */
-  --muted: #a1a1aa;
+  --muted: #adb3a4;
+
+  /* Scrollbar colours */
+  --scrollbar: #4b5542;
+  --scrollbar-hover: #65754b;
 }
+
+/* ========================================
+   Tailwind Dark Mode Configuration
+   ======================================== */
+
+@custom-variant dark (&:where(
+  [data-theme="dark"],
+  [data-theme="dark"] *
+));
 
 /* ========================================
    Tailwind CSS Theme Configuration
@@ -42,6 +91,7 @@
   --color-accent-hover: var(--accent-hover);
   --color-accent-light: var(--accent-light);
   --color-accent-muted: var(--accent-muted);
+  --color-accent-foreground: var(--accent-foreground);
 
   --color-surface: var(--surface);
   --color-surface-hover: var(--surface-hover);
@@ -74,6 +124,10 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
 }
 
 /* ========================================
@@ -91,7 +145,8 @@ button:disabled {
 
 button,
 textarea,
-input {
+input,
+select {
   font-family: inherit;
 }
 
@@ -109,17 +164,17 @@ input {
    ======================================== */
 
 ::selection {
-  background: var(--accent-hover);
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 
 /* ========================================
-   Custom Dark Scrollbar
+   Theme-Aware Scrollbar
    ======================================== */
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -132,12 +187,12 @@ input {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: var(--scrollbar);
   border-radius: 10px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
+  background: var(--scrollbar-hover);
 }
 
 /* ========================================

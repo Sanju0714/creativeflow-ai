@@ -15,6 +15,10 @@ interface SidebarProps {
 
   onSelectConversation: (id: string) => void;
 
+  onOpenImages?: () => void;
+
+  isImagesActive?: boolean;
+
   mode?: AgentMode;
 
   isLoading?: boolean;
@@ -25,6 +29,8 @@ export default function Sidebar({
   conversations,
   activeConversationId,
   onSelectConversation,
+  onOpenImages,
+  isImagesActive = false,
   mode,
   isLoading = false,
 }: SidebarProps) {
@@ -38,48 +44,48 @@ export default function Sidebar({
       : "Mode not confirmed";
 
   const modeDescription = isLive
-    ? "Connected to fal Agent SDK"
+    ? "fal Agent SDK · Live requests"
     : isMock
       ? "Simulation · No API generation"
       : "Creative workspace ready";
 
   const modeDotColor = isLive
-    ? "bg-emerald-400"
+    ? "bg-emerald-600 dark:bg-emerald-400"
     : isMock
-      ? "bg-amber-400"
-      : "bg-zinc-500";
+      ? "bg-amber-600 dark:bg-amber-400"
+      : "bg-muted";
 
   const modeTextColor = isLive
-    ? "text-emerald-400"
+    ? "text-emerald-700 dark:text-emerald-400"
     : isMock
-      ? "text-amber-400"
+      ? "text-amber-700 dark:text-amber-400"
       : "text-muted";
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-background p-4 text-foreground">
+    <aside className="flex h-full w-[190px] shrink-0 flex-col border-r border-border bg-surface p-3 text-foreground">
 
       {/* Application branding */}
-      <div className="mb-7">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-2xl text-white">
+      <div className="mb-4">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-lg text-accent-foreground">
             ✦
           </div>
 
           <div className="min-w-0">
-            <h1 className="text-lg font-bold tracking-tight">
+            <h1 className="whitespace-nowrap text-sm font-bold tracking-tight">
               CreativeFlow
               <span className="text-accent-light">
                 {" "}AI
               </span>
             </h1>
 
-            <p className="mt-0.5 text-[10px] text-muted">
+            <p className="mt-0.5 text-[9px] text-muted">
               AI Creative Workspace
             </p>
           </div>
         </div>
 
-        <p className="mt-4 text-xs leading-relaxed text-muted">
+        <p className="mt-3 text-[11px] leading-relaxed text-muted">
           Imagine, create and refine images through
           natural conversation.
         </p>
@@ -90,10 +96,10 @@ export default function Sidebar({
         type="button"
         onClick={onNewChat}
         disabled={isLoading}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span
-          className="text-xl leading-none"
+          className="text-base leading-none"
           aria-hidden="true"
         >
           +
@@ -102,35 +108,88 @@ export default function Sidebar({
         New Chat
       </button>
 
+      {/* Workspace navigation */}
+      <nav
+        aria-label="Workspace navigation"
+        className="mt-2"
+      >
+        <button
+          type="button"
+          onClick={onOpenImages}
+          disabled={isLoading || !onOpenImages}
+          aria-current={
+            isImagesActive ? "page" : undefined
+          }
+          className={`flex min-h-9 w-full items-center gap-2 rounded-lg border px-2 py-2 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50 ${
+            isImagesActive
+              ? "border-accent/30 bg-accent/10 text-accent-light"
+              : "border-transparent text-muted hover:bg-surface-hover hover:text-foreground"
+          }`}
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="shrink-0"
+            aria-hidden="true"
+          >
+            <rect
+              x="6"
+              y="6"
+              width="15"
+              height="15"
+              rx="2"
+            />
+
+            <circle cx="11" cy="11" r="1.5" />
+
+            <path d="m21 16-4-4-7 9" />
+
+            <path d="M17 3H5a2 2 0 0 0-2 2v12" />
+          </svg>
+
+          <span className="flex-1">
+            Images
+          </span>
+        </button>
+      </nav>
+
       {/* Conversation history */}
-      <div className="mt-7 min-h-0 flex-1 overflow-y-auto">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-border pt-3">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-[10px] font-semibold uppercase tracking-wider text-muted">
             Recent Chats
           </h2>
 
           {conversations.length > 0 && (
-            <span className="rounded-md bg-surface px-2 py-0.5 text-[10px] text-muted">
+            <span className="rounded-md bg-surface-hover px-1.5 py-0.5 text-[10px] text-muted">
               {conversations.length}
             </span>
           )}
         </div>
 
         {conversations.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border p-4">
-            <p className="text-xs font-medium text-foreground">
+          <div className="rounded-lg border border-dashed border-border p-2.5">
+            <p className="text-[11px] font-medium text-foreground">
               No conversations yet
             </p>
 
-            <p className="mt-2 text-xs leading-relaxed text-muted">
+            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
               Start a new chat to bring your creative
               ideas to life.
             </p>
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {conversations.map((conversation) => {
               const isActive =
+                !isImagesActive &&
                 activeConversationId === conversation.id;
 
               return (
@@ -145,7 +204,7 @@ export default function Sidebar({
                   onClick={() =>
                     onSelectConversation(conversation.id)
                   }
-                  className={`flex w-full items-center gap-2.5 rounded-lg border px-3 py-3 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`flex min-h-8 w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50 ${
                     isActive
                       ? "border-accent/30 bg-accent/10 text-accent-light"
                       : "border-transparent text-muted hover:bg-surface-hover hover:text-foreground"
@@ -153,8 +212,8 @@ export default function Sidebar({
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
-                    width="16"
-                    height="16"
+                    width="14"
+                    height="14"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -178,35 +237,35 @@ export default function Sidebar({
       </div>
 
       {/* Dynamic application status */}
-      <div className="mt-4 border-t border-border pt-4">
-        <div className="rounded-xl border border-border bg-surface/50 p-3">
+      <div className="mt-3 border-t border-border pt-2.5">
+        <div className="rounded-lg border border-border bg-background p-2">
           <div
             className="flex items-center gap-2"
             role="status"
           >
             <span
-              className={`h-2 w-2 shrink-0 rounded-full ${modeDotColor}`}
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${modeDotColor}`}
               aria-hidden="true"
             />
 
             <span
-              className={`text-xs font-semibold ${modeTextColor}`}
+              className={`text-[11px] font-semibold ${modeTextColor}`}
             >
               {modeLabel}
             </span>
           </div>
 
-          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+          <p className="mt-1.5 text-[10px] leading-relaxed text-muted">
             {modeDescription}
           </p>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-2.5">
           <p className="text-[10px] text-muted">
             Powered by fal Agent SDK
           </p>
 
-          <p className="mt-1 text-[10px] text-zinc-500">
+          <p className="mt-0.5 text-[10px] text-muted">
             CreativeFlow AI · V1.0
           </p>
         </div>

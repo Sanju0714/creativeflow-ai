@@ -1,4 +1,3 @@
-
 # CreativeFlow AI
 
 ### Conversational AI Creative Workspace
@@ -79,9 +78,20 @@ The generated prompt is inserted into the chat composer, allowing users to revie
 
 The builder operates locally and does not require an additional AI API request.
 
+### Images Gallery
+
+- Dedicated Images workspace accessible from the sidebar.
+- Automatically collects generated and refined images from current-session conversations.
+- Displays the newest images first, with conversation details and Mock Preview labels where applicable.
+- Open, Download and View Chat actions provide access to existing outputs and their source conversations.
+- Browsing the gallery does not initiate additional AI generation requests.
+- Gallery history is session-based and clears on browser reload.
+
 ### Responsive Creative Workspace
 
-- Dark-themed conversational interface.
+- Olive & Ivory visual identity with Light and Dark Mode.
+- Light Mode by default, with theme preference stored locally across reloads.
+- Compact desktop workspace with accessible theme controls.
 - Conversation sidebar.
 - Responsive desktop and mobile layouts.
 - Integrated image previews.
@@ -100,7 +110,7 @@ The builder operates locally and does not require an additional AI API request.
 | Upstash Redis | Shared execution state, ownership validation, and rate limiting |
 | Node.js Crypto | Password verification and signed session management |
 | Git and GitHub | Version control and source code management |
-| Vercel | Planned application hosting |
+| Vercel | Application hosting and deployment |
 
 ## 5. System Architecture
 
@@ -110,6 +120,9 @@ flowchart TD
     B --> C[Chat Interface]
     B --> D[Creative Brief Builder]
     D --> C
+    B --> O[Images Gallery]
+    B --> P[Theme Preference]
+    N --> O
 
     C --> E[Next.js API Routes]
     E --> F[Authentication and Authorization]
@@ -134,15 +147,16 @@ flowchart TD
 
 ### Architecture Overview
 
-The frontend manages conversations, creative prompts, interactive input cards, and media presentation.
+The frontend manages conversations, creative prompts, interactive input cards, media presentation, theme preferences, and a session-based Images gallery. The gallery derives its entries from existing conversation media rather than initiating new generation requests.
 
 Next.js server-side API routes handle authentication, request validation, execution orchestration, and communication with the fal Agent SDK.
 
 Upstash Redis supports shared execution state, conversation ownership, pending-input validation, and rate limiting across server instances.
 
 Sensitive credentials remain on the server and are not intentionally exposed to the client.
+### Architecture Diagram
 
-<img width="1150" height="770" alt="Screenshot 2026-12-22 160655" src="https://github.com/user-attachments/assets/63db2594-3654-4875-9ace-0ae1eb1e4c4e" />
+![CreativeFlow AI System Architecture](https://github.com/user-attachments/assets/63db2594-3654-4875-9ace-0ae1eb1e4c4e)
 
 
 ## 6. Agent Execution Workflow
@@ -174,7 +188,7 @@ The integration includes:
 
 The default text-to-image configuration uses FLUX Schnell, with generation review enabled and a preference for producing one image per generation request.
 
-Image generation and conversational image editing were successfully tested using the Live Mode integration.
+Image generation and conversational image editing were successfully tested locally using the Live Mode integration on 16 December 2026. See the current limitations for the subsequent authentication issue.
 
 ## 8. Execution Modes
 
@@ -236,8 +250,11 @@ creativeflow-ai/
 │   ├── ChatInput.tsx
 │   ├── ChatMessage.tsx
 │   ├── CreativeBriefBuilder.tsx
+│   ├── ImageGallery.tsx
 │   ├── MediaPreview.tsx
-│   └── Sidebar.tsx
+│   ├── Sidebar.tsx
+│   ├── ThemeProvider.tsx
+│   └── ThemeToggle.tsx
 │
 ├── lib/
 │   ├── api-auth.ts
@@ -484,6 +501,18 @@ The application has been tested through manual workflows and automated checks.
 - Execution progress.
 - Failure handling.
 
+### UI Regression Testing (22 December 2026)
+
+- Light and Dark Mode and theme persistence across reloads.
+- Empty and populated Images gallery.
+- Multiple gallery entries after simulated image refinement.
+- Gallery navigation, opening and downloading mock media.
+- Creative Brief Builder prompt insertion without automatic submission.
+- Clarification and approval workflow in the updated interface.
+- Compact desktop layout.
+
+TypeScript, ESLint and the production build passed on 22 December 2026; all 12 static pages were generated successfully. These UI tests used Mock Mode. Final mobile and hosted regression testing remain pending.
+
 ### Security Testing
 
 - Unauthorized API request rejection.
@@ -534,7 +563,7 @@ npm run build
 
 Local testing has verified the core live generation and editing workflows, mock interactions, Redis connectivity, and security controls.
 
-Live clarification behaviour and final hosted execution require additional verification.
+Live clarification behaviour and final hosted generation require additional verification. Hosted unauthenticated chat, answer and status requests were rejected with HTTP 401. On 22 December 2026, a direct local fal connectivity test returned HTTP 401 (API key authentication failed), and live requests failed locally and on the hosted application. Mock Mode remains available for regression testing.
 
 ## 15. Product Prioritization
 
@@ -553,13 +582,15 @@ The project follows an image-first development approach.
 - Creative Brief Builder
 - Authentication and authorization
 - Redis-backed security controls
-- Responsive user interface
+- Responsive user interface with compact desktop layout
+- Olive & Ivory Light and Dark Mode with persistent theme preference
+- Session-based Images gallery with Open, Download and View Chat actions
 
 ### Version 2 — Future Enhancements
 
 - Video generation
 - User image and media uploads
-- Persistent conversation history
+- Persistent conversation history and image library
 - Manual model selection
 - Saved creative workflows
 - Advanced generation parameter controls
@@ -595,17 +626,21 @@ Shared Redis state was selected instead of relying exclusively on server memory,
 
 The builder uses deterministic prompt construction rather than an additional LLM call, reducing latency and unnecessary API consumption.
 
+### Theme and Gallery Design
+
+A locally stored theme preference supports consistent appearance without an additional backend request. The Images gallery reuses existing conversation artifacts, keeping V1 lightweight without introducing persistent media storage or additional generation costs.
+
 ## 17. Current Limitations
 
 - Version 1 focuses on image generation and refinement.
-- Conversation history is not permanently stored across browser reloads.
+- Conversation history and Images gallery entries are not permanently stored across browser reloads. Theme preference persists locally.
 - User media uploads are deferred.
 - Mock Mode uses predefined sample media.
-- Live execution depends on fal API availability, permissions, and credits.
+- Live execution depends on fal API availability, permissions, and credits. As of 22 December 2026, the configured key failed authentication in a direct connectivity test (HTTP 401). Live execution requires a valid authorized key; the underlying reason for the rejection is not yet confirmed.
 - Live clarification has not yet been independently verified.
 - Request-count limits do not provide an exact monetary spending cap.
 - Authentication is designed for a controlled reviewer workspace rather than a complete multi-user account system.
-- Hosted execution and cross-origin media downloads require final verification.
+- Hosted live execution, cross-origin live media downloads, and final mobile regression testing require verification. Existing media URLs may expire.
 
 ## 18. Key Learnings
 
@@ -627,10 +662,12 @@ Developing CreativeFlow AI provided practical experience in:
 | Resource | Link |
 |---|---|
 | GitHub Repository | https://github.com/Sanju0714/creativeflow-ai |
-| Live Application | To be added after deployment |
+| Live Application | https://creativeflow-ai-one.vercel.app |
 | Demo Video | To be added after recording |
 
 Reviewer login credentials will be shared privately through the assignment submission email.
+
+The application is deployed on Vercel. Production is configured for Live Mode and preview deployments for Mock Mode. The latest UI revision has passed local validation and is pending publication and hosted verification. Live generation is currently blocked by the authentication issue described above. The demo link will be added after recording.
 
 ## 20. Author
 

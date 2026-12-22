@@ -197,7 +197,7 @@ function AgentInputForm({
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
             isClarification
               ? "bg-accent/10 text-accent-light"
-              : "bg-amber-500/10 text-amber-400"
+              : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
           }`}
         >
           {isClarification ? (
@@ -252,7 +252,7 @@ function AgentInputForm({
           className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-medium ${
             isClarification
               ? "bg-accent/10 text-accent-light"
-              : "bg-amber-500/10 text-amber-400"
+              : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
           }`}
         >
           Action required
@@ -374,7 +374,7 @@ function AgentInputForm({
                                 question.multiple
                               )
                             }
-                            className="mt-1 h-4 w-4 shrink-0 accent-cyan-500"
+                            className="mt-1 h-4 w-4 shrink-0 accent-accent"
                           />
 
                           <div className="min-w-0">
@@ -435,11 +435,11 @@ function AgentInputForm({
                 role="alert"
                 className="rounded-xl border border-red-500/20 bg-red-500/10 p-3"
               >
-                <p className="text-xs font-semibold text-red-400">
+                <p className="text-xs font-semibold text-red-700 dark:text-red-400">
                   Answer required
                 </p>
 
-                <p className="mt-1 text-sm leading-relaxed text-red-300">
+                <p className="mt-1 text-sm leading-relaxed text-red-700 dark:text-red-300">
                   {validationError}
                 </p>
               </div>
@@ -452,7 +452,7 @@ function AgentInputForm({
               disabled={
                 isLoading || questions.length === 0
               }
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isLoading ? (
                 <>
@@ -477,7 +477,7 @@ function AgentInputForm({
                 : "border-amber-500/20 bg-amber-500/5"
             }`}>
               <p className={`text-xs font-semibold ${
-                mode === "mock" ? "text-accent-light" : "text-amber-400"
+                mode === "mock" ? "text-accent-light" : "text-amber-700 dark:text-amber-400"
               }`}>
                 {mode === "mock"
                   ? "Simulation notice"
@@ -510,7 +510,7 @@ function AgentInputForm({
                   onClick={() =>
                     handleApproval("approve")
                   }
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400 transition-colors hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-emerald-700 dark:focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -538,7 +538,7 @@ function AgentInputForm({
                   onClick={() =>
                     handleApproval("reject")
                   }
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-400 transition-colors hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-red-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-red-700 dark:focus-visible:outline-red-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -574,7 +574,7 @@ function AgentInputForm({
             {!input.acceptedAnswers?.length && (
               <p
                 role="alert"
-                className="text-xs text-amber-400"
+                className="text-xs text-amber-700 dark:text-amber-400"
               >
                 No approval decisions are available.
               </p>

@@ -72,7 +72,7 @@ export default function ChatMessage({
       {!isUser && (
         <div
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-lg text-white sm:h-9 sm:w-9 sm:text-xl"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-lg text-accent-foreground sm:h-9 sm:w-9 sm:text-xl"
         >
           ✦
         </div>
@@ -82,7 +82,7 @@ export default function ChatMessage({
       <div
         className={`min-w-0 rounded-2xl px-3 py-3 sm:px-4 sm:py-4 ${
           isUser
-            ? "max-w-[85%] rounded-tr-sm border border-accent/30 bg-accent/10 text-foreground"
+            ? "max-w-[85%] rounded-tr-sm border border-accent/20 bg-surface-hover text-foreground"
             : `${
                 hasMedia
                   ? "w-full max-w-[calc(100%-44px)] sm:max-w-[calc(100%-48px)]"
@@ -110,7 +110,7 @@ export default function ChatMessage({
 
             {/* Mock response indicator */}
             {isMock && (
-              <span className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-400">
+              <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
                 Mock
               </span>
             )}
@@ -146,7 +146,7 @@ export default function ChatMessage({
                 onClick={handleCopy}
                 title="Copy message"
                 aria-label="Copy assistant message"
-                className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent-light"
+                className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-surface-hover hover:text-accent-light focus-visible:outline-2 focus-visible:outline-accent-light"
               >
                 {copyStatus === "copied" ? (
                   <>
@@ -161,12 +161,12 @@ export default function ChatMessage({
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
-                      className="text-emerald-400"
+                      className="text-emerald-700 dark:text-emerald-400"
                     >
                       <path d="m20 6-11 11-5-5" />
                     </svg>
 
-                    <span className="text-emerald-400">
+                    <span className="text-emerald-700 dark:text-emerald-400">
                       Copied
                     </span>
                   </>
@@ -206,7 +206,9 @@ export default function ChatMessage({
               >
                 {copyStatus === "error"
                   ? "Copy unavailable"
-                  : ""}
+                  : copyStatus === "copied"
+                    ? "Message copied"
+                    : ""}
               </span>
             </div>
           )}
@@ -227,7 +229,7 @@ export default function ChatMessage({
       {isUser && (
         <div
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border-light bg-surface-hover text-muted sm:h-9 sm:w-9"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border-light bg-surface-hover text-accent-light sm:h-9 sm:w-9"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"

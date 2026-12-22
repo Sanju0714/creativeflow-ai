@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import ThemeToggle from "@/components/ThemeToggle";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -65,47 +66,57 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-dvh overflow-y-auto bg-[#09090b] text-[#fafafa]">
+    <main className="flex h-dvh flex-col overflow-y-auto bg-background text-foreground">
 
       {/* Application branding */}
-      <header className="flex items-center gap-3 px-6 py-6 sm:px-10">
+      <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-6 sm:px-10">
 
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-600">
+        <div className="flex min-w-0 items-center gap-3">
 
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            className="h-6 w-6"
-            aria-hidden="true"
-          >
-            <path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2z" />
-          </svg>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              className="h-6 w-6"
+              aria-hidden="true"
+            >
+              <path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2z" />
+            </svg>
+
+          </div>
+
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold tracking-tight sm:text-lg">
+              CreativeFlow
+              <span className="text-accent-light">
+                {" "}AI
+              </span>
+            </h1>
+
+            <p className="text-xs text-muted">
+              AI Creative Workspace
+            </p>
+          </div>
 
         </div>
 
-        <div>
-          <h1 className="text-lg font-semibold">
-            CreativeFlow AI
-          </h1>
-
-          <p className="text-xs text-zinc-400">
-            AI Creative Workspace
-          </p>
-        </div>
+        {/* Light / Dark theme toggle */}
+        <ThemeToggle />
 
       </header>
 
       {/* Login section */}
-      <section className="flex min-h-[calc(100dvh-100px)] flex-col items-center justify-center px-4 py-8">
+      <section className="flex flex-1 flex-col items-center justify-center px-4 py-8">
 
-        <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#18181b] p-6 shadow-xl sm:p-8">
+        <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl shadow-black/5 dark:shadow-black/30 sm:p-8">
 
           {/* Welcome section */}
           <div className="mb-8 text-center">
 
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-950 text-cyan-400">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/20 bg-accent/10 text-accent-light">
 
               <svg
                 viewBox="0 0 24 24"
@@ -128,11 +139,11 @@ export default function LoginPage() {
 
             </div>
 
-            <h2 className="text-2xl font-semibold">
+            <h2 className="text-2xl font-semibold tracking-tight">
               Welcome back
             </h2>
 
-            <p className="mt-2 text-sm text-zinc-400">
+            <p className="mt-2 text-sm text-muted">
               Sign in to your creative workspace
             </p>
 
@@ -169,7 +180,7 @@ export default function LoginPage() {
                 maxLength={128}
                 required
                 disabled={isLoading}
-                className="w-full rounded-lg border border-zinc-700 bg-[#09090b] px-4 py-3 text-sm outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                className="w-full rounded-lg border border-border-light bg-background px-4 py-3 text-sm text-foreground outline-none transition placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
               />
 
             </div>
@@ -199,7 +210,7 @@ export default function LoginPage() {
                   maxLength={256}
                   required
                   disabled={isLoading}
-                  className="w-full rounded-lg border border-zinc-700 bg-[#09090b] py-3 pl-4 pr-16 text-sm outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                  className="w-full rounded-lg border border-border-light bg-background py-3 pl-4 pr-16 text-sm text-foreground outline-none transition placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
                 />
 
                 <button
@@ -213,7 +224,7 @@ export default function LoginPage() {
                       : "Show password"
                   }
                   aria-pressed={showPassword}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-zinc-400 hover:text-cyan-400"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted hover:text-accent-light"
                 >
                   {showPassword ? "Hide" : "Show"}
                 </button>
@@ -226,7 +237,7 @@ export default function LoginPage() {
             {error && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300"
+                className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
               >
                 {error}
               </div>
@@ -236,13 +247,13 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-cyan-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-3 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-light disabled:cursor-not-allowed disabled:opacity-60"
             >
 
               {isLoading && (
                 <span
                   aria-hidden="true"
-                  className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-accent-foreground/30 border-t-accent-foreground"
                 />
               )}
 
@@ -252,13 +263,14 @@ export default function LoginPage() {
 
           </form>
 
-          <div className="mt-6 border-t border-zinc-800 pt-5 text-center">
+          {/* Secure access information */}
+          <div className="mt-6 border-t border-border pt-5 text-center">
 
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-muted">
               Secure evaluator access
             </p>
 
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="mt-1 text-xs text-muted">
               Authorized users only
             </p>
 
@@ -267,7 +279,7 @@ export default function LoginPage() {
         </div>
 
         {/* Footer */}
-        <p className="mt-6 text-xs text-zinc-500">
+        <p className="mt-6 text-xs text-muted">
           Powered by fal Agent SDK
         </p>
 
