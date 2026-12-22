@@ -3,7 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { answerFalAgent } from "@/lib/fal-agent";
 import { runMockAgentAnswer } from "@/lib/mock-agent";
-import { authenticateRequest } from "@/lib/api-auth";
+import {
+  authenticateRequest,
+  requireLiveAuthorization,
+} from "@/lib/api-auth";
 import { claimPendingInput } from "@/lib/input-security";
 
 import {
@@ -161,6 +164,7 @@ export async function POST(request: NextRequest) {
     }
 
     const session = auth.session;
+    const mode = auth.mode;
 
     // SECURITY: Account-level answer rate limit
     const answerRateLimit = await checkRateLimit(
@@ -237,16 +241,10 @@ export async function POST(request: NextRequest) {
       answer,
     };
 
-    // Read execution mode
-    const mode = process.env.AGENT_MODE ?? "mock";
-
-    if (mode !== "mock" && mode !== "live") {
-      console.error("Invalid AGENT_MODE configuration.");
-
-      return NextResponse.json(
-        { error: "Invalid server configuration." },
-        { status: 500 }
-      );
+    // Enforce Live Mode authorization before quota or input claims.
+    if (mode === "live") {
+      const authorizationError = requireLiveAuthorization(session);
+      if (authorizationError) return authorizationError;
     }
 
     // Prevent simulated IDs reaching fal

@@ -22,6 +22,8 @@ interface SidebarProps {
   mode?: AgentMode;
 
   isLoading?: boolean;
+
+  isGuest?: boolean;
 }
 
 export default function Sidebar({
@@ -33,21 +35,26 @@ export default function Sidebar({
   isImagesActive = false,
   mode,
   isLoading = false,
+  isGuest = false,
 }: SidebarProps) {
-  const isLive = mode === "live";
-  const isMock = mode === "mock";
+  const isLive = !isGuest && mode === "live";
+  const isMock = isGuest || mode === "mock";
 
-  const modeLabel = isLive
-    ? "Live Mode"
-    : isMock
-      ? "Mock Mode"
-      : "Mode not confirmed";
+  const modeLabel = isGuest
+    ? "Guest Demo"
+    : isLive
+      ? "Live Mode"
+      : isMock
+        ? "Mock Mode"
+        : "Mode not confirmed";
 
-  const modeDescription = isLive
-    ? "fal Agent SDK · Live requests"
-    : isMock
-      ? "Simulation · No API generation"
-      : "Creative workspace ready";
+  const modeDescription = isGuest
+    ? "Browser simulation · No API credits"
+    : isLive
+      ? "fal Agent SDK · Live requests"
+      : isMock
+        ? "Simulation · No API generation"
+        : "Creative workspace ready";
 
   const modeDotColor = isLive
     ? "bg-emerald-600 dark:bg-emerald-400"
@@ -164,7 +171,7 @@ export default function Sidebar({
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-border pt-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-[10px] font-semibold uppercase tracking-wider text-muted">
-            Recent Chats
+            {isGuest ? "Temporary Chats" : "Recent Chats"}
           </h2>
 
           {conversations.length > 0 && (
@@ -258,11 +265,20 @@ export default function Sidebar({
           <p className="mt-1.5 text-[10px] leading-relaxed text-muted">
             {modeDescription}
           </p>
+
+          {isGuest && (
+            <p className="mt-1 text-[10px] leading-relaxed text-muted">
+              Temporary chats and images.
+              Cleared on refresh.
+            </p>
+          )}
         </div>
 
         <div className="mt-2.5">
           <p className="text-[10px] text-muted">
-            Powered by fal Agent SDK
+            {isGuest
+              ? "CreativeFlow Browser Demo"
+              : "Powered by fal Agent SDK"}
           </p>
 
           <p className="mt-0.5 text-[10px] text-muted">

@@ -2,6 +2,8 @@ import "server-only";
 import { getRedis } from "@/lib/redis";
 import { validatePendingAnswer } from "@/lib/input-security";
 
+import { getModelById, isModelSelection, type ModelSelection } from "./models";
+
 import type {
   AgentQuestion,
   ChatRequest,
@@ -17,6 +19,16 @@ const mockImage: MediaAsset = {
   url: "/mock/sample-image.svg",
   model: "Mock Image Preview",
 };
+
+// Label the requested preference, never an actual executed model.
+function withModel(response: ChatResponse, selectedModel: ModelSelection): ChatResponse {
+  const name = selectedModel === "auto" ? "Auto" : getModelById(selectedModel)?.name ?? selectedModel;
+  return {
+    ...response,
+    selectedModel,
+    message: `${response.message}\n\nRequested model: ${name} (simulation only).`,
+  };
+}
 
 // Durable mock state shared across server instances.
 const MOCK_TTL = 600;
@@ -45,6 +57,7 @@ async function queueMock(final: ChatResponse): Promise<ChatResponse> {
   return {
     message: "Mock Mode: Your request is queued.",
     conversationId: final.conversationId, responseId,
+    selectedModel: final.selectedModel,
     mode: "mock", status: "queued", phase: "queued",
     sequenceNumber: 1, pendingInputs: [],
   };
@@ -67,6 +80,7 @@ export async function retrieveMockAgent(
     message: queued ? "Mock Mode: Your request is queued." :
       "Mock Mode: Simulating creative processing.",
     conversationId: request.conversationId, responseId: request.responseId,
+    selectedModel: run.final.selectedModel,
     mode: "mock", status: queued ? "queued" : "in_progress",
     phase: queued ? "queued" : "running", sequenceNumber: queued ? 1 : 2,
     pendingInputs: [],
@@ -113,7 +127,8 @@ function mockQuestions(prompt: string): AgentQuestion[] {
 
 // Simulate an Agent response without external APIs
 export async function runMockAgent(
-  request: ChatRequest
+  request: ChatRequest,
+  hasImageAttachment = false
 ): Promise<ChatResponse> {
   const message = request.message.trim();
   const prompt = message.toLowerCase();
@@ -121,20 +136,54 @@ export async function runMockAgent(
   const conversationId =
     request.conversationId ?? crypto.randomUUID();
 
+  const selectedModel = request.selectedModel ?? "auto";
+  if (!isModelSelection(selectedModel)) {
+    return { message: "Invalid model selection.", mode: "mock", error: "Unsupported AI model." };
+  }
+  if (hasImageAttachment && selectedModel !== "auto" && getModelById(selectedModel)?.task !== "edit") {
+    return { message: "Invalid model for image editing.", mode: "mock", error: "Please select Auto or an image editing model." };
+  }
+  const save = (response: ChatResponse) => saveSnapshot(withModel(response, selectedModel));
+  const queue = (response: ChatResponse) => queueMock(withModel(response, selectedModel));
+
   await simulateDelay();
 
   // Explicit test trigger for a simulated execution failure.
   if (/\bsimulate failure\b/.test(prompt)) {
-    return queueMock({
+    return queue({
       message: "Mock Mode: Simulated generation failure.",
       conversationId, mode: "mock", status: "failed",
       executionError: "Simulated execution failure. No API call was made.",
     });
   }
 
+  // Uploaded-image editing always requires simulated approval.
+  // Only a boolean is received: no original image bytes or URL are stored.
+  if (hasImageAttachment) {
+    return save({
+      message:
+        "Mock Mode: Your image attachment and editing instruction have been received.\n\n" +
+        `Requested changes: ${message}\n\n` +
+        "Please approve or reject the simulated edit. Your original image will not be uploaded to fal.",
+      conversationId,
+      responseId: `mock-approval-${crypto.randomUUID()}`,
+      mode: "mock",
+      status: "in_progress",
+      phase: "waiting_for_input",
+      sequenceNumber: 1,
+      pendingInputs: [{
+        id: "mock-approval-input",
+        type: "approval",
+        message:
+          "Proceed with simulated image editing? A static sample will be displayed; no actual image editing will occur.",
+        acceptedAnswers: ["approve", "reject"],
+      }],
+    });
+  }
+
   const questions = mockQuestions(prompt);
   if (questions.length > 0) {
-    return saveSnapshot({
+    return save({
       message: "Mock Mode: Please clarify your creative request.",
       conversationId,
       responseId: `mock-clarification-${crypto.randomUUID()}`,
@@ -158,7 +207,7 @@ export async function runMockAgent(
     /\b(?:approval|permission|confirmation)\s+(?:before|first)\b/.test(prompt);
 
   if (requestsApproval) {
-    return saveSnapshot({
+    return save({
       message:
         "Mock Mode: Your creative request is ready for review.\n\n" +
         `Requested creation: ${message}\n\n` +
@@ -186,7 +235,7 @@ export async function runMockAgent(
   if (
     /\b(edit|refine|modify|enhance|change|improve)\b/.test(prompt)
   ) {
-    return queueMock({
+    return queue({
       message:
         "Mock Mode: Your refinement request has been received.\n\n" +
         `Requested changes: ${message}\n\n` +
@@ -203,7 +252,7 @@ export async function runMockAgent(
   if (
     /\b(image|picture|artwork|illustration|photo|generate|create|design|draw|poster|logo|landscape)\b/.test(prompt)
   ) {
-    return queueMock({
+    return queue({
       message:
         "Mock Mode: Your creative image request has been received.\n\n" +
         `Prompt: ${message}\n\n` +
@@ -217,7 +266,7 @@ export async function runMockAgent(
   }
 
   // General conversation
-  return {
+  return withModel({
     message:
       "Mock Mode: I can help you explore creative ideas, " +
       "generate images and refine existing images.\n\n" +
@@ -227,7 +276,7 @@ export async function runMockAgent(
     mode: "mock",
     status: "completed",
     phase: "finished",
-  };
+  }, selectedModel);
 }
 
 // Simulate clarification and approval answers
@@ -252,10 +301,12 @@ export async function runMockAgentAnswer(
       error: "The simulated input request or answer is invalid or expired." };
   }
 
+  const selectedModel = current.selectedModel ?? "auto";
+
   // Close the old snapshot before creating a new workflow response.
   async function closeInput(status: "completed" | "cancelled", message: string) {
-    return saveSnapshot({ ...current, message, status, phase: "finished",
-      sequenceNumber: (current.sequenceNumber ?? 1) + 1, pendingInputs: [] });
+    return saveSnapshot(withModel({ ...current, message, status, phase: "finished",
+      sequenceNumber: (current.sequenceNumber ?? 1) + 1, pendingInputs: [] }, selectedModel));
   }
 
   if (pending.type === "clarification" && answer.kind === "answers") {
@@ -279,7 +330,7 @@ export async function runMockAgentAnswer(
 
     // Return a simulated approval request
     await closeInput("completed", "Mock clarification received.");
-    return saveSnapshot({
+    return saveSnapshot(withModel({
       message:
         "Mock Mode: Thank you. Your preferences have been received.\n\n" +
         `${summary}\n\n` +
@@ -309,7 +360,7 @@ export async function runMockAgentAnswer(
           acceptedAnswers: ["approve", "reject"],
         },
       ],
-    });
+    }, selectedModel));
   }
 
   // Process simulated approval decisions
@@ -320,11 +371,11 @@ export async function runMockAgentAnswer(
     // User approved generation
     if (answer.decision === "approve") {
       await closeInput("completed", "Mock approval received.");
-      return queueMock({
+      return queueMock(withModel({
         message:
           "Mock Mode: Your approval has been received.\n\n" +
           "The simulated creative workflow is complete. " +
-          "Below is a static sample image. No AI image has been generated.",
+          "Below is a static sample image. No actual AI image generation or editing has been performed.",
 
         media: [mockImage],
 
@@ -339,7 +390,7 @@ export async function runMockAgentAnswer(
         phase: "finished",
 
         pendingInputs: [],
-      });
+      }, selectedModel));
     }
 
     // User rejected generation

@@ -1,9 +1,11 @@
-
 import { NextRequest, NextResponse } from "next/server";
 
 import { runMockAgent } from "@/lib/mock-agent";
 import { runFalAgent } from "@/lib/fal-agent";
-import { authenticateRequest } from "@/lib/api-auth";
+import { authenticateRequest, requireLiveAuthorization } from "@/lib/api-auth";
+import { validateImageContent } from "@/lib/image-validation";
+import { MAX_IMAGE_SIZE } from "@/lib/types";
+import { isModelSelection, getModelById } from "@/lib/models";
 
 import {
   checkRateLimit,
@@ -86,6 +88,7 @@ export async function POST(request: NextRequest) {
     }
 
     const session = auth.session;
+    const mode = auth.mode;
 
     // SECURITY: Apply account-level chat rate limit
     const chatRateLimit = await checkRateLimit(
@@ -108,15 +111,90 @@ export async function POST(request: NextRequest) {
     }
 
     let body: unknown;
+    let imageFile: File | undefined;
 
-    // Parse incoming JSON
+    const contentType = (request.headers.get("content-type") ?? "")
+      .split(";")[0].trim().toLowerCase();
+    const isMultipart = contentType === "multipart/form-data";
+    const maxBodySize = isMultipart ? MAX_IMAGE_SIZE + 64 * 1024 : 64 * 1024;
+
+    function requestError(error: string, status: number) {
+      return NextResponse.json({ error }, {
+        status, headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    if (!isMultipart && contentType !== "application/json") {
+      return requestError("Unsupported request content type.", 415);
+    }
+
+    // Bound the actual body, even if Content-Length is missing.
+    const declaredLength = request.headers.get("content-length");
+    if (declaredLength !== null && Number(declaredLength) > maxBodySize) {
+      return requestError("Request is too large. Images must not exceed 3 MB.", 413);
+    }
+
     try {
-      body = await request.json();
+      const reader = request.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      if (reader) {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBodySize) {
+              await reader.cancel().catch(() => undefined);
+              return requestError("Request is too large. Images must not exceed 3 MB.", 413);
+            }
+            chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const parsed = new Response(bytes, {
+        headers: { "Content-Type": request.headers.get("content-type") ?? "" },
+      });
+
+      if (isMultipart) {
+        const form = await parsed.formData();
+        const allowedFields = new Set(["message", "conversationId", "agentConversationId", "image", "selectedModel"]);
+        for (const key of form.keys()) {
+          if (!allowedFields.has(key) || form.getAll(key).length !== 1) {
+            return requestError("Unexpected or repeated form field. Only one image is allowed.", 400);
+          }
+        }
+        const image = form.get("image");
+        if (image !== null) {
+          if (typeof image === "string") {
+            return requestError("Please attach a valid image file.", 400);
+          }
+          if (image.size > MAX_IMAGE_SIZE) {
+            return requestError("Image size must not exceed 3 MB.", 413);
+          }
+          const validation = await validateImageContent(image);
+          if (!validation.valid) return requestError(validation.error, 400);
+          imageFile = image;
+        }
+        body = {
+          message: form.get("message"),
+          conversationId: form.get("conversationId") ?? undefined,
+          agentConversationId: form.get("agentConversationId") ?? undefined,
+          selectedModel: form.get("selectedModel") ?? undefined,
+        };
+      } else {
+        body = await parsed.json();
+      }
     } catch {
-      return NextResponse.json(
-        { error: "Invalid JSON request." },
-        { status: 400 }
-      );
+      return requestError("Invalid request body.", 400);
     }
 
     // Validate request structure
@@ -135,7 +213,18 @@ export async function POST(request: NextRequest) {
       message,
       conversationId,
       agentConversationId,
+      selectedModel: requestedModel = "auto",
     } = body as Record<string, unknown>;
+
+    // Validate model preference before any external execution.
+    if (!isModelSelection(requestedModel)) {
+      return requestError("Unsupported model selection.", 400);
+    }
+    const selectedModel = requestedModel;
+    const model = getModelById(selectedModel);
+    if (imageFile && model?.task === "generate") {
+      return requestError("Choose Auto or an editing model when attaching an image.", 400);
+    }
 
     // Validate user message
     if (
@@ -180,6 +269,7 @@ export async function POST(request: NextRequest) {
 
     const chatRequest: ChatRequest = {
       message: message.trim(),
+      selectedModel,
 
       conversationId: localConversationId,
 
@@ -188,18 +278,6 @@ export async function POST(request: NextRequest) {
           ? agentConversationId
           : undefined,
     };
-
-    // Read execution mode
-    const mode = process.env.AGENT_MODE ?? "mock";
-
-    if (mode !== "mock" && mode !== "live") {
-      console.error("Invalid AGENT_MODE configuration.");
-
-      return NextResponse.json(
-        { error: "Invalid server configuration." },
-        { status: 500 }
-      );
-    }
 
     // Version 1 supports image generation and editing only
     if (requestsUnsupportedMedia(chatRequest.message)) {
@@ -282,7 +360,10 @@ export async function POST(request: NextRequest) {
 
     // MOCK MODE
     if (mode === "mock") {
-      const response = await runMockAgent(chatRequest);
+      const response: ChatResponse = {
+        ...await runMockAgent(chatRequest, Boolean(imageFile)),
+        selectedModel,
+      };
 
       // Register trusted execution identifiers
       if (!response.error) {
@@ -310,6 +391,11 @@ export async function POST(request: NextRequest) {
     }
 
     // LIVE MODE
+    // Defense in depth: authorize before any live usage or upload.
+    const liveAuthorizationError = requireLiveAuthorization(session);
+    if (liveAuthorizationError) {
+      return liveAuthorizationError;
+    }
 
     // SECURITY: Enforce global live request allowance
     const liveUsageLimit = await checkLiveUsageLimit(
@@ -334,7 +420,9 @@ export async function POST(request: NextRequest) {
     // Execute the fal Agent only after security checks
     const result = await runFalAgent(
       chatRequest.message,
-      chatRequest.agentConversationId
+      chatRequest.agentConversationId,
+      imageFile,
+      selectedModel
     );
 
     let fallbackMessage =
@@ -377,6 +465,7 @@ export async function POST(request: NextRequest) {
     // Prepare standardized execution snapshot
     const response: ChatResponse = {
       message: result.text || fallbackMessage,
+      selectedModel,
 
       media: result.media,
 

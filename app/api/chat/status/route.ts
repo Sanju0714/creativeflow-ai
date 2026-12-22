@@ -3,7 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { retrieveFalAgent } from "@/lib/fal-agent";
 import { retrieveMockAgent } from "@/lib/mock-agent";
-import { authenticateRequest } from "@/lib/api-auth";
+
+import {
+  authenticateRequest,
+  requireLiveAuthorization,
+} from "@/lib/api-auth";
 
 import {
   checkRateLimit,
@@ -69,8 +73,10 @@ export async function POST(request: NextRequest) {
 
     const session = auth.session;
 
+    // SECURITY: Resolve account-specific execution mode
+    const mode = auth.mode;
+
     // SECURITY: Apply account-level status rate limit
-    // Allow normal polling while preventing excessive requests.
     const statusRateLimit = await checkRateLimit(
       "status",
       session.username
@@ -81,6 +87,7 @@ export async function POST(request: NextRequest) {
         {
           error:
             "Too many status requests. Please try again shortly.",
+
           retryAfter: statusRateLimit.retryAfter,
         },
         {
@@ -95,10 +102,16 @@ export async function POST(request: NextRequest) {
     // Parse incoming JSON
     try {
       body = await request.json();
+
     } catch {
       return NextResponse.json(
         { error: "Invalid JSON request." },
-        { status: 400 }
+        {
+          status: 400,
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
       );
     }
 
@@ -106,7 +119,12 @@ export async function POST(request: NextRequest) {
     if (!isObject(body)) {
       return NextResponse.json(
         { error: "Invalid request format." },
-        { status: 400 }
+        {
+          status: 400,
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
       );
     }
 
@@ -121,7 +139,12 @@ export async function POST(request: NextRequest) {
         {
           error: "Invalid conversation or response ID.",
         },
-        { status: 400 }
+        {
+          status: 400,
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
       );
     }
 
@@ -130,19 +153,7 @@ export async function POST(request: NextRequest) {
       responseId,
     };
 
-    // Read server execution mode
-    const mode = process.env.AGENT_MODE ?? "mock";
-
-    if (mode !== "mock" && mode !== "live") {
-      console.error("Invalid AGENT_MODE configuration.");
-
-      return NextResponse.json(
-        { error: "Invalid server configuration." },
-        { status: 500 }
-      );
-    }
-
-    // Prevent mock IDs from reaching the live SDK
+    // SECURITY: Prevent mock IDs from reaching the live SDK
     if (
       mode === "live" &&
       responseId.startsWith("mock-")
@@ -151,14 +162,19 @@ export async function POST(request: NextRequest) {
         {
           error:
             "Mock response IDs cannot be retrieved in live mode.",
+
           mode: "live",
         },
-        { status: 400 }
+        {
+          status: 400,
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
       );
     }
 
     // SECURITY: Verify conversation and response ownership
-    // before retrieving execution status or generated media.
     const authorized = await ownsResponse(
       session,
       conversationId,
@@ -175,7 +191,7 @@ export async function POST(request: NextRequest) {
       const response =
         await retrieveMockAgent(statusRequest);
 
-      // Verify the returned execution identifiers
+      // Verify returned execution identifiers
       if (
         !response.error &&
         (
@@ -186,7 +202,6 @@ export async function POST(request: NextRequest) {
         return ownershipError();
       }
 
-      // SECURITY:
       // Register the trusted mock execution snapshot
       // and synchronize pending-input state in Redis.
       if (!response.error) {
@@ -215,9 +230,20 @@ export async function POST(request: NextRequest) {
     }
 
     // LIVE MODE
+
+    // SECURITY: Explicitly verify Live Mode authorization
+    // before making any external fal SDK request.
+    const liveAuthorizationError =
+      requireLiveAuthorization(session);
+
+    if (liveAuthorizationError) {
+      return liveAuthorizationError;
+    }
+
+    // Retrieve the live Agent execution status
     const result = await retrieveFalAgent(responseId);
 
-    // SECURITY: Verify the returned response identifier
+    // SECURITY: Verify returned response identifier
     if (result.responseId !== responseId) {
       return ownershipError();
     }
@@ -243,29 +269,36 @@ export async function POST(request: NextRequest) {
     if (result.pendingSubmission) {
       fallbackMessage =
         "Your answer was saved, but the Agent requires an input retry.";
+
     } else if (
       result.pendingInputs.length > 0 ||
       result.phase === "waiting_for_input"
     ) {
       fallbackMessage =
         "The Agent requires additional input.";
+
     } else if (result.status === "failed") {
       fallbackMessage =
         "The Agent could not complete your request.";
+
     } else if (result.status === "cancelled") {
       fallbackMessage =
         "The Agent execution was cancelled.";
+
     } else if (result.status === "incomplete") {
       fallbackMessage =
         "The Agent execution ended without fully completing.";
+
     } else if (result.status === "completed") {
       fallbackMessage =
         result.media.length > 0
           ? "Your creative media is ready."
           : "The Agent has completed your request.";
+
     } else if (result.phase === "cancelling") {
       fallbackMessage =
         "The Agent execution is being cancelled.";
+
     } else if (result.status === "queued") {
       fallbackMessage =
         "Your request is waiting for execution.";
@@ -304,9 +337,6 @@ export async function POST(request: NextRequest) {
     // SECURITY:
     // Register the trusted live execution snapshot
     // before exposing it to the browser.
-    //
-    // Pending clarification and approval requests
-    // are synchronized with Redis.
     const registered =
       await registerExecutionSnapshot(
         session,

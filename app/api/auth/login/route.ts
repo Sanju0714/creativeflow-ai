@@ -2,32 +2,93 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import {
-  verifyCredentials,
+  authenticateUser,
   createSession,
   SESSION_COOKIE_NAME,
   getSessionCookieOptions,
 } from "@/lib/auth";
 
 import {
+  normalizeEmail,
+  isValidEmail,
+} from "@/lib/users";
+
+import {
   checkRateLimit,
   getRateLimitHeaders,
 } from "@/lib/rate-limit";
 
-// Handle login requests
-export async function POST(request: NextRequest) {
+// Standard response headers
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+};
+
+// Maximum login request size
+const MAX_BODY_SIZE = 4096;
+
+// Read a bounded JSON request body
+async function readLoginBody(
+  request: NextRequest
+): Promise<unknown> {
+  const reader = request.body?.getReader();
+
+  if (!reader) {
+    throw new Error("Missing request body.");
+  }
+
+  const decoder = new TextDecoder();
+
+  let totalBytes = 0;
+  let body = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > MAX_BODY_SIZE) {
+        await reader.cancel();
+
+        throw new Error(
+          "Request body too large."
+        );
+      }
+
+      body += decoder.decode(value, {
+        stream: true,
+      });
+    }
+
+    body += decoder.decode();
+
+    return JSON.parse(body);
+
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Handle email-based login requests
+export async function POST(
+  request: NextRequest
+) {
   try {
     // Reject cross-origin login requests
     const origin = request.headers.get("origin");
 
-    if (
-      origin &&
-      origin !== request.nextUrl.origin
-    ) {
+    if (origin !== request.nextUrl.origin) {
       return NextResponse.json(
-        { error: "Request origin is not allowed." },
+        {
+          error: "Request origin is not allowed.",
+        },
         {
           status: 403,
-          headers: { "Cache-Control": "no-store" },
+          headers: NO_STORE_HEADERS,
         }
       );
     }
@@ -37,20 +98,24 @@ export async function POST(request: NextRequest) {
       request.headers.get("content-type") ?? "";
 
     if (
-      contentType.split(";")[0].trim().toLowerCase() !==
-      "application/json"
+      contentType
+        .split(";")[0]
+        .trim()
+        .toLowerCase() !== "application/json"
     ) {
       return NextResponse.json(
-        { error: "Invalid content type." },
+        {
+          error: "Invalid content type.",
+        },
         {
           status: 415,
-          headers: { "Cache-Control": "no-store" },
+          headers: NO_STORE_HEADERS,
         }
       );
     }
 
-    // Apply a shared login rate limit.
-    // Changing usernames or sessions cannot bypass it.
+    // Retain the existing shared login rate limit.
+    // Changing emails or sessions cannot bypass it.
     const rateLimit = await checkRateLimit(
       "login",
       "global-login"
@@ -65,6 +130,7 @@ export async function POST(request: NextRequest) {
         {
           error:
             "Too many login attempts. Please try again later.",
+
           retryAfter: rateLimit.retryAfter,
         },
         {
@@ -74,14 +140,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Reject oversized declared request bodies
+    const contentLength =
+      request.headers.get("content-length");
+
+    if (
+      contentLength !== null &&
+      Number(contentLength) > MAX_BODY_SIZE
+    ) {
+      return NextResponse.json(
+        {
+          error: "Login request is too large.",
+        },
+        {
+          status: 413,
+          headers: rateLimitHeaders,
+        }
+      );
+    }
+
+    // Parse bounded login request
     let body: unknown;
 
-    // Parse login request
     try {
-      body = await request.json();
+      body = await readLoginBody(request);
+
     } catch {
       return NextResponse.json(
-        { error: "Invalid JSON request." },
+        {
+          error: "Invalid or oversized login request.",
+        },
         {
           status: 400,
           headers: rateLimitHeaders,
@@ -96,30 +184,8 @@ export async function POST(request: NextRequest) {
       Array.isArray(body)
     ) {
       return NextResponse.json(
-        { error: "Invalid request format." },
         {
-          status: 400,
-          headers: rateLimitHeaders,
-        }
-      );
-    }
-
-    const { username, password } =
-      body as Record<string, unknown>;
-
-    // Validate credentials format
-    if (
-      typeof username !== "string" ||
-      typeof password !== "string" ||
-      !username.trim() ||
-      !password ||
-      username.length > 128 ||
-      password.length > 256
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Please enter a valid login ID and password.",
+          error: "Invalid request format.",
         },
         {
           status: 400,
@@ -128,16 +194,83 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Verify credentials on the server
-    const isValid = await verifyCredentials(
-      username.trim(),
+    const data = body as Record<string, unknown>;
+
+    // Reject unexpected fields
+    const allowedFields = new Set([
+      "email",
+      "password",
+    ]);
+
+    if (
+      Object.keys(data).some(
+        (key) => !allowedFields.has(key)
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error: "Unsupported login fields.",
+        },
+        {
+          status: 400,
+          headers: rateLimitHeaders,
+        }
+      );
+    }
+
+    const { email, password } = data;
+
+    // Validate credential types and lengths
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email.trim() ||
+      !password ||
+      email.length > 254 ||
+      password.length > 256
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Please enter a valid email and password.",
+        },
+        {
+          status: 400,
+          headers: rateLimitHeaders,
+        }
+      );
+    }
+
+    // Normalize email address
+    const normalizedEmail =
+      normalizeEmail(email);
+
+    // Validate email format
+    if (!isValidEmail(normalizedEmail)) {
+      return NextResponse.json(
+        {
+          error:
+            "Please enter a valid email address.",
+        },
+        {
+          status: 400,
+          headers: rateLimitHeaders,
+        }
+      );
+    }
+
+    // Authenticate reviewer or registered user
+    const user = await authenticateUser(
+      normalizedEmail,
       password
     );
 
-    if (!isValid) {
+    // Use a generic authentication error
+    // to avoid revealing whether an account exists
+    if (!user) {
       return NextResponse.json(
         {
-          error: "Invalid login ID or password.",
+          error: "Invalid email or password.",
         },
         {
           status: 401,
@@ -146,14 +279,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Create a signed session token
-    const sessionToken = createSession();
+    // Create a signed session using the
+    // authenticated user's actual identity
+    const sessionToken = createSession(user);
 
     // Prepare successful login response
     const response = NextResponse.json(
       {
         success: true,
+
         message: "Login successful.",
+
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          liveAccess: user.liveAccess,
+        },
       },
       {
         status: 200,
@@ -161,7 +304,7 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    // Store the session in an HttpOnly cookie
+    // Store session in a secure HttpOnly cookie
     response.cookies.set(
       SESSION_COOKIE_NAME,
       sessionToken,
@@ -186,9 +329,7 @@ export async function POST(request: NextRequest) {
       },
       {
         status: 500,
-        headers: {
-          "Cache-Control": "no-store",
-        },
+        headers: NO_STORE_HEADERS,
       }
     );
   }

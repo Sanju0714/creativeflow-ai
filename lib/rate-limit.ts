@@ -6,6 +6,7 @@ import { getRedis } from "@/lib/redis";
 
 // Supported rate-limit categories
 export type RateLimitCategory =
+  | "signup"
   | "login"
   | "chat"
   | "answer"
@@ -32,6 +33,11 @@ const RATE_LIMITS: Record<
   RateLimitCategory,
   RateLimitConfig
 > = {
+  signup: {
+    limit: 5,
+    windowSeconds: 900,
+  },
+
   login: {
     limit: 5,
     windowSeconds: 300,

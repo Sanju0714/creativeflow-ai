@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { validateImageFile } from "@/lib/image-validation";
+import { isModelSelection, type ModelSelection } from "@/lib/models";
+import { runGuestAgent, runGuestAgentAnswer, retrieveGuestAgent, clearGuestAgent } from "@/lib/guest-agent";
 import Sidebar from "@/components/Sidebar";
 import ChatInput from "@/components/ChatInput";
 import ChatMessage from "@/components/ChatMessage";
@@ -13,6 +16,7 @@ import type { GalleryImage } from "@/components/ImageGallery";
 import type {
   ChatMessage as ChatMessageType,
   ChatRequest,
+  ImageAttachment,
   ChatResponse,
   AgentMode,
   PendingInput,
@@ -65,11 +69,14 @@ async function observe(
   initial: ChatResponse,
   conversationId: string,
   messageId: string,
-  setConversations: Dispatch<SetStateAction<Conversation[]>>
+  setConversations: Dispatch<SetStateAction<Conversation[]>>,
+  guest: boolean,
+  isCurrent: () => boolean
 ) {
   let data = initial;
   const deadline = Date.now() + 300_000;
   const apply = (snapshot: ChatResponse, paused = false) => {
+    if (!isCurrent()) return;
     const content = [snapshot.message, snapshot.executionError,
       snapshot.retryInputRequestId ? "Input retry required. Check the Agent before resubmitting." : undefined,
       paused ? "Observation paused. The remote execution may still be running." : undefined
@@ -90,19 +97,20 @@ async function observe(
   const running = (d: ChatResponse) => !d.retryInputRequestId &&
     !(d.pendingInputs?.length) && d.phase !== "waiting_for_input" &&
     (d.status === "queued" || d.status === "in_progress" || d.phase === "cancelling");
-  while (running(data)) {
+  while (isCurrent() && running(data)) {
     if (!data.responseId || Date.now() >= deadline) { apply(data, true); return; }
     await new Promise(resolve => setTimeout(resolve, 2000));
+    if (!isCurrent()) return;
     if (Date.now() >= deadline) { apply(data, true); return; }
     try {
       const request: AgentStatusRequest = { conversationId, responseId: data.responseId };
-      const response = await fetch("/api/chat/status", {
+      const response = guest ? null : await fetch("/api/chat/status", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request), cache: "no-store",
         signal: AbortSignal.timeout(Math.min(15000, Math.max(1, deadline - Date.now())))
       });
-      const next: ChatResponse = await response.json();
-      if (!response.ok || next.mode !== data.mode || next.responseId !== data.responseId ||
+      const next: ChatResponse = response ? await response.json() : await retrieveGuestAgent(request);
+      if ((response && !response.ok) || next.error || next.mode !== data.mode || next.responseId !== data.responseId ||
           next.conversationId !== conversationId || typeof next.message !== "string") {
         throw new Error("Status retrieval failed.");
       }
@@ -130,13 +138,28 @@ export default function Home() {
   const [configuredMode, setConfiguredMode] = useState<AgentMode>();
   const [configError, setConfigError] = useState(false);
   const requestInProgress = useRef(false);
+  const attachmentUrls = useRef(new Set<string>());
+
+  useEffect(() => {
+    const urls = attachmentUrls.current;
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [authError, setAuthError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
-  const canUseWorkspace = authenticated === true && !loggingOut;
+  const identity = useRef<string | null>(null);
+  const generation = useRef(0);
+  const guest = authenticated === false && !authError;
+  const canUseWorkspace = authenticated !== null && !authError && !loggingOut;
+
 
   useEffect(() => {
     const controller = new AbortController();
+    // Capture the ref object, not its numeric value, so cleanup invalidates the latest epoch.
+    const generationRef = generation;
     async function checkSession() {
       try {
         const response = await fetch("/api/auth/session", {
@@ -146,25 +169,54 @@ export default function Home() {
         if (!response.ok || typeof data.authenticated !== "boolean") {
           throw new Error("Session check failed.");
         }
+        if (data.mode !== "mock" && data.mode !== "live") throw new Error("Invalid mode.");
+        if (data.authenticated && typeof data.user?.id !== "string") throw new Error("Invalid identity.");
         if (!controller.signal.aborted) {
-          setAuthenticated(data.authenticated);
-          setAuthError("");
-          if (!data.authenticated) {
+          const nextIdentity = data.authenticated ? `user:${data.user.id}:${data.mode}` : "guest";
+          if (identity.current !== nextIdentity) {
+            generation.current++;
+            identity.current = nextIdentity;
+            clearGuestAgent();
+            for (const url of attachmentUrls.current) URL.revokeObjectURL(url);
+            attachmentUrls.current.clear();
             setConversations([]);
             setActiveConversationId(undefined);
             setWorkspaceView("chat");
+            requestInProgress.current = false;
+            setIsLoading(false);
           }
+          setAuthenticated(data.authenticated);
+          setConfiguredMode(data.authenticated ? data.mode : "mock");
+          setAuthError("");
+          setConfigError(false);
         }
       } catch {
         if (!controller.signal.aborted) {
+          generation.current++;
+          identity.current = null;
+          clearGuestAgent();
+          for (const url of attachmentUrls.current) URL.revokeObjectURL(url);
+          attachmentUrls.current.clear();
+          setConversations([]);
+          setActiveConversationId(undefined);
+          setWorkspaceView("chat");
+          requestInProgress.current = false;
+          setIsLoading(false);
           setAuthenticated(false);
+          setConfiguredMode(undefined);
+          setConfigError(true);
           setAuthError("Unable to verify session. Refresh or sign in again.");
         }
       }
     }
     void checkSession();
     const interval = window.setInterval(checkSession, 30000);
-    return () => { controller.abort(); window.clearInterval(interval); };
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      generationRef.current++;
+      clearGuestAgent();
+    };
   }, []);
 
   async function handleLogout() {
@@ -212,19 +264,8 @@ export default function Home() {
     : [];
 
   const currentMode = activeConversation?.mode ?? configuredMode;
-  const modeLabel = currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
+  const modeLabel = guest ? "Guest Demo" : currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/config", { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok || (data.mode !== "mock" && data.mode !== "live")) throw new Error("Mode unavailable");
-        setConfiguredMode(data.mode);
-      })
-      .catch(() => { if (!controller.signal.aborted) setConfigError(true); });
-    return () => controller.abort();
-  }, []);
 
   const pendingInputs =
     canUseWorkspace ? activeConversation?.pendingInputs ?? [] : [];
@@ -267,7 +308,11 @@ export default function Home() {
   };
 
   // Process a user message
-  const handleSend = async (content: string) => {
+  const handleSend = async (
+    content: string,
+    image?: File,
+    selectedModel: ModelSelection = "auto"
+  ) => {
     const prompt = content.trim();
 
     // Prevent empty, overlapping or blocked requests
@@ -275,6 +320,7 @@ export default function Home() {
       !canUseWorkspace ||
       !configuredMode ||
       !prompt ||
+      !isModelSelection(selectedModel) ||
       prompt.length > 4000 ||
       requestInProgress.current ||
       hasPendingInputs || activeConversation?.observationPaused || activeConversation?.retryInputRequestId
@@ -282,6 +328,23 @@ export default function Home() {
       return;
     }
 
+    let attachment: ImageAttachment | undefined;
+    if (image) {
+      const validation = validateImageFile(image);
+      if (!validation.valid) return;
+      const previewUrl = URL.createObjectURL(image);
+      attachmentUrls.current.add(previewUrl);
+      attachment = {
+        id: crypto.randomUUID(),
+        name: image.name,
+        mimeType: validation.mimeType,
+        size: image.size,
+        previewUrl,
+      };
+    }
+
+    const epoch = generation.current;
+    const isCurrent = () => generation.current === epoch;
     requestInProgress.current = true;
 
     // Reuse the local conversation ID
@@ -296,6 +359,8 @@ export default function Home() {
       id: crypto.randomUUID(),
       role: "user",
       content: prompt,
+      attachment,
+      selectedModel,
       timestamp: new Date().toISOString(),
     };
 
@@ -339,19 +404,37 @@ export default function Home() {
         message: prompt,
         conversationId,
         agentConversationId,
+        selectedModel,
       };
 
-      // Send the request to our backend API
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(chatRequest),
-      });
+      let data: ChatResponse;
+      if (guest) {
+        data = await runGuestAgent(chatRequest, Boolean(image));
+        if (data.error) throw new Error(data.error);
+      } else {
+      // Keep JSON for text-only requests; use multipart for images.
+      let requestOptions: RequestInit;
+      if (image) {
+        const form = new FormData();
+        form.append("message", prompt);
+        form.append("selectedModel", selectedModel);
+        form.append("conversationId", conversationId);
+        if (agentConversationId) {
+          form.append("agentConversationId", agentConversationId);
+        }
+        form.append("image", image, image.name);
+        requestOptions = { method: "POST", body: form };
+      } else {
+        requestOptions = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(chatRequest),
+        };
+      }
+      const response = await fetch("/api/chat", requestOptions);
 
       // Parse the backend response
-      const data: ChatResponse = await response.json();
+      data = await response.json();
 
       // Handle unsuccessful HTTP responses
       if (!response.ok) {
@@ -362,10 +445,12 @@ export default function Home() {
         );
       }
 
+      }
+      if (!isCurrent()) return;
       // Validate essential response fields
       if (
         typeof data.message !== "string" ||
-        (data.mode !== "mock" && data.mode !== "live")
+        data.mode !== configuredMode
       ) {
         throw new Error("Invalid Agent response.");
       }
@@ -415,8 +500,9 @@ export default function Home() {
         )
       );
 
-      await observe(data, conversationId, assistantMessage.id, setConversations);
+      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent);
     } catch (error) {
+      if (!isCurrent()) return;
       // Display handled request errors in chat without triggering the dev overlay.
       console.warn("Chat request unsuccessful:", error instanceof Error ? error.message : "Unknown error");
 
@@ -446,8 +532,10 @@ export default function Home() {
       );
 
     } finally {
-      requestInProgress.current = false;
-      setIsLoading(false);
+      if (isCurrent()) {
+        requestInProgress.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -463,6 +551,8 @@ export default function Home() {
     if ((mode !== "live" && mode !== "mock") || !responseId) return;
     if (!pendingInputs.some((input) => input.id === inputRequestId)) return;
 
+    const epoch = generation.current;
+    const isCurrent = () => generation.current === epoch;
     requestInProgress.current = true;
     setIsLoading(true);
 
@@ -474,15 +564,16 @@ export default function Home() {
         answer,
       };
 
-      const response = await fetch("/api/chat/answer", {
+      const response = guest ? null : await fetch("/api/chat/answer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(answerRequest),
       });
 
-      const data: ChatResponse = await response.json();
+      const data: ChatResponse = response ? await response.json() : await runGuestAgentAnswer(answerRequest);
+      if (!isCurrent()) return;
 
-      if (!response.ok) {
+      if ((response && !response.ok) || data.error) {
         throw new Error(data.error || "Unable to submit your answer.");
       }
 
@@ -524,8 +615,9 @@ export default function Home() {
             }
           : conversation
       ));
-      await observe(data, conversationId, assistantMessage.id, setConversations);
+      await observe(data, conversationId, assistantMessage.id, setConversations, guest, isCurrent);
     } catch (error) {
+      if (!isCurrent()) return;
       // Handled answer errors are displayed in chat.
       console.warn("Agent answer request unsuccessful:", error instanceof Error ? error.message : "Unknown error");
       const errorMessage: ChatMessageType = {
@@ -542,8 +634,10 @@ export default function Home() {
           : conversation
       ));
     } finally {
-      requestInProgress.current = false;
-      setIsLoading(false);
+      if (isCurrent()) {
+        requestInProgress.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -577,6 +671,7 @@ export default function Home() {
           onOpenImages={canUseWorkspace ? handleOpenImages : undefined}
           isImagesActive={showImages}
           mode={currentMode}
+          isGuest={guest}
           isLoading={isLoading}
         />
       </div>
@@ -657,6 +752,7 @@ export default function Home() {
           )}
           </div>
         </header>
+        {guest && <p className="border-b border-border px-4 py-2 text-center text-xs text-muted">Guest Demo: static previews only. Prompts and attachments stay in this browser. Chats disappear on refresh. <a href="/signup" className="text-accent-light underline">Create account</a></p>}
         {authError && <p role="alert" className="p-2 text-center text-xs text-amber-700 dark:text-amber-400">{authError}</p>}
 
         {showImages ? (
@@ -838,6 +934,9 @@ export default function Home() {
           </div>
         ) : (
           <ChatInput
+            isGuest={guest}
+            key={`${guest ? "guest" : "account"}-${activeConversationId ?? "new-chat"}`}
+            mode={configuredMode}
             onSend={handleSend}
             isLoading={isLoading || !configuredMode}
           />

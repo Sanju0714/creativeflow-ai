@@ -1,4 +1,6 @@
 
+import "server-only";
+
 import { createFalClient } from "@fal-ai/client";
 
 import type {
@@ -7,25 +9,33 @@ import type {
   AgentAnswer,
 } from "./types";
 
-// Default authorized image generation model
-const DEFAULT_IMAGE_MODEL = "fal-ai/flux/schnell";
+import {
+  getModelById,
+  isModelSelection,
+  type ModelSelection,
+} from "./models";
 
-// Initialize the fal Agent client
-function getAgent() {
+import { validateImageContent } from "./image-validation";
+
+// Initialize the complete fal client
+function getFalClient() {
   const apiKey = process.env.FAL_KEY;
 
   if (!apiKey) {
     throw new Error("FAL_KEY is not configured.");
   }
 
-  const fal = createFalClient({
+  return createFalClient({
     credentials: apiKey,
     retry: {
       maxRetries: 0,
     },
   });
+}
 
-  return fal.agent;
+// Initialize the fal Agent client
+function getAgent() {
+  return getFalClient().agent;
 }
 
 // Infer response type directly from the SDK
@@ -34,6 +44,175 @@ type AgentResponse = Awaited<
     ReturnType<typeof getAgent>["responses"]["create"]
   >
 >;
+
+// Infer request type directly from the SDK
+type AgentRequest = Parameters<
+  ReturnType<typeof getAgent>["responses"]["create"]
+>[0];
+
+// Infer generation settings from the installed SDK
+type GenerationOverrides = NonNullable<
+  NonNullable<
+    AgentRequest["fal"]
+  >["generation_settings_overrides"]
+>;
+
+// Configure supported generation model preferences
+function buildGenerationOverrides(
+  selectedModel: ModelSelection
+): GenerationOverrides {
+  const overrides: GenerationOverrides = {
+    reviewBeforeGenerating: true,
+  };
+
+  // Auto lets the Agent choose a suitable model
+  if (selectedModel === "auto") {
+    overrides.preferredModels = {
+      "text-to-image": null,
+    };
+
+    overrides.groups = {
+      "text-to-image": {
+        model: null,
+      },
+    };
+
+    return overrides;
+  }
+
+  const model = getModelById(selectedModel);
+
+  if (!model) {
+    throw new Error("Unsupported AI model.");
+  }
+
+  // Apply explicit image generation preferences
+  if (model.task === "generate") {
+    overrides.preferredModels = {
+      "text-to-image": model.id,
+    };
+
+    overrides.groups = {
+      "text-to-image": {
+        model: model.id,
+      },
+    };
+  } else {
+    // Clear generation preferences for editing requests
+    overrides.preferredModels = {
+      "text-to-image": null,
+    };
+
+    overrides.groups = {
+      "text-to-image": {
+        model: null,
+      },
+    };
+  }
+
+  return overrides;
+}
+
+// Build the creative instruction
+function buildCreativeInstruction(
+  message: string,
+  selectedModel: ModelSelection
+): string {
+  const text = message.trim();
+
+  if (selectedModel === "auto") {
+    return [
+      text,
+      "Generate only one image if image generation or editing is required.",
+    ].join("\n\n");
+  }
+
+  const model = getModelById(selectedModel);
+
+  if (!model) {
+    throw new Error("Unsupported AI model.");
+  }
+
+  // The installed SDK does not expose a dedicated
+  // image-editing model override.
+  // Express editing preferences through the prompt.
+  if (model.task === "edit") {
+    return [
+      text,
+      `Please use ${model.name} (${model.id}) for image editing.`,
+      "Generate only one edited image.",
+      "If the requested model is unavailable, ask before using an alternative.",
+    ].join("\n\n");
+  }
+
+  return [
+    text,
+    "Generate only one image if generation is required.",
+    "If the selected model is unavailable, ask before using an alternative.",
+  ].join("\n\n");
+}
+
+// Upload a validated image to fal storage
+async function uploadImageToFal(
+  fal: ReturnType<typeof getFalClient>,
+  file: File
+): Promise<string> {
+  // Additional server-side validation
+  const validation = await validateImageContent(file);
+
+  if (!validation.valid) {
+    throw new Error(validation.error);
+  }
+
+  // Request temporary storage for the uploaded image
+  const imageUrl = await fal.storage.upload(file, {
+    lifecycle: {
+      expiresIn: "1d",
+    },
+  });
+
+  // Validate the returned storage URL
+  if (
+    typeof imageUrl !== "string" ||
+    !imageUrl.startsWith("https://")
+  ) {
+    throw new Error(
+      "Image upload did not return a valid URL."
+    );
+  }
+
+  return imageUrl;
+}
+
+// Construct text-only or multimodal Agent input
+function buildAgentInput(
+  message: string,
+  imageUrl?: string
+): AgentRequest["input"] {
+  const text = message.trim();
+
+  // Preserve the text-only workflow
+  if (!imageUrl) {
+    return text;
+  }
+
+  // Send editing instructions and image together
+  return [
+    {
+      role: "user",
+      content: [
+        {
+          type: "input_text",
+          text,
+        },
+        {
+          type: "input_image",
+          image_url: imageUrl,
+        },
+      ],
+    },
+  ];
+}
 
 // Extract relevant assistant response text
 export function extractAssistantText(
@@ -46,12 +225,12 @@ export function extractAssistantText(
   );
 
   // Preserve accumulated instructions while execution
-  // is active or waiting for user input.
+  // is active or waiting for user input
   if (response.status !== "completed") {
     return response.output_text;
   }
 
-  // Do not treat pending input as a final response.
+  // Do not treat pending input as a final response
   if (
     response.pending_inputs.some(
       (input) => input.status === "pending"
@@ -60,7 +239,7 @@ export function extractAssistantText(
     return response.output_text;
   }
 
-  // Select the latest completed assistant message.
+  // Select the latest completed assistant message
   for (const message of [...messages].reverse()) {
     if (
       message.type !== "message" ||
@@ -91,7 +270,7 @@ export function extractAssistantText(
   }
 
   // Preserve SDK text when no separate completed
-  // assistant message is available.
+  // assistant message is available
   return response.output_text;
 }
 
@@ -208,15 +387,55 @@ function processAgentResponse(
 }
 
 // Initiate asynchronous Agent execution
+// Supports text, uploaded images and model preferences
 export async function runFalAgent(
   message: string,
-  agentConversationId?: string
+  agentConversationId?: string,
+  imageFile?: File,
+  selectedModel: ModelSelection = "auto"
 ) {
-  const agent = getAgent();
+  // Additional server-side model validation
+  if (!isModelSelection(selectedModel)) {
+    throw new Error("Unsupported AI model.");
+  }
+
+  const model =
+    selectedModel === "auto"
+      ? undefined
+      : getModelById(selectedModel);
+
+  // Prevent generation-model selection for
+  // an uploaded-image editing request
+  if (imageFile && model?.task === "generate") {
+    throw new Error(
+      "Please select Auto or an image editing model."
+    );
+  }
+
+  const fal = getFalClient();
+  const agent = fal.agent;
+
+  // Prepare the creative instruction
+  const instruction = buildCreativeInstruction(
+    message,
+    selectedModel
+  );
+
+  // Prepare model preferences
+  const generationOverrides =
+    buildGenerationOverrides(selectedModel);
+
+  // Upload only when an image is attached
+  const imageUrl = imageFile
+    ? await uploadImageToFal(fal, imageFile)
+    : undefined;
 
   const response = await agent.responses.create({
-    // Pass the user's actual message directly
-    input: message.trim(),
+    // Pass text or multimodal input
+    input: buildAgentInput(
+      instruction,
+      imageUrl
+    ),
 
     // Preserve conversational context
     ...(agentConversationId
@@ -228,27 +447,8 @@ export async function runFalAgent(
     fal: {
       on_ambiguity: "ask",
 
-      generation_settings_overrides: {
-        preferredModels: {
-          "text-to-image": DEFAULT_IMAGE_MODEL,
-        },
-
-        groups: {
-          "text-to-image": {
-            model: DEFAULT_IMAGE_MODEL,
-
-            fields: {
-              num_images: {
-                value: 1,
-                sourceEndpointId: DEFAULT_IMAGE_MODEL,
-                label: "Number of images",
-              },
-            },
-          },
-        },
-
-        reviewBeforeGenerating: true,
-      },
+      generation_settings_overrides:
+        generationOverrides,
     },
   });
 
