@@ -11,7 +11,6 @@ import { archiveChatResponse } from "@/lib/archive-chat-media";
 
 import {
   checkRateLimit,
-  checkLiveUsageLimit,
   getRateLimitHeaders,
 } from "@/lib/rate-limit";
 
@@ -250,7 +249,7 @@ export async function POST(request: NextRequest) {
       answer,
     };
 
-    // Enforce Live Mode authorization before quota or input claims.
+    // Enforce Live Mode authorization before input claims.
     if (mode === "live") {
       const authorizationError = requireLiveAuthorization(session);
       if (authorizationError) return authorizationError;
@@ -285,32 +284,6 @@ export async function POST(request: NextRequest) {
 
     if (!authorized) {
       return ownershipError();
-    }
-
-    // SECURITY: Reserve live approval allowance before claiming input.
-    // A denied quota must not consume the pending-input claim.
-    if (
-      mode === "live" &&
-      answer.kind === "approval" &&
-      answer.decision === "approve"
-    ) {
-      const liveApprovalLimit = await checkLiveUsageLimit(
-        "live-approval"
-      );
-
-      if (!liveApprovalLimit.allowed) {
-        return NextResponse.json(
-          {
-            error: "The daily Live Mode approval limit has been reached. Please try again later.",
-            retryAfter: liveApprovalLimit.retryAfter,
-            mode: "live",
-          },
-          {
-            status: 429,
-            headers: getRateLimitHeaders(liveApprovalLimit),
-          }
-        );
-      }
     }
 
     // SECURITY LAYER 4:

@@ -498,9 +498,10 @@ export default function ImageGallery({
             <path d="M12 8h.01" />
           </svg>
 
+
           <p className="text-xs leading-relaxed text-muted">
             Removing images or clearing the gallery does not delete them
-            from their original chats. Signed-in users' gallery changes are saved automatically.
+            from their original chats. Gallery changes are saved automatically for signed-in users.
           </p>
 
         </div>

@@ -1,5 +1,4 @@
-﻿
-import { randomUUID, createHash } from "node:crypto";
+﻿import { randomUUID, createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 import {
@@ -9,7 +8,7 @@ import {
 
 import { getRedis } from "../lib/redis";
 
-type TestCategory = "live-chat" | "live-approval";
+type TestCategory = "chat" | "answer";
 
 async function testRateLimit(
   category: TestCategory,
@@ -51,7 +50,7 @@ async function testRateLimit(
     assert.equal(blocked.allowed, false);
     assert.equal(blocked.remaining, 0);
     assert.ok(blocked.retryAfter > 0);
-    assert.ok(blocked.retryAfter <= 86400);
+    assert.ok(blocked.retryAfter <= 60);
 
     const headers = getRateLimitHeaders(blocked);
 
@@ -79,13 +78,13 @@ async function testRateLimit(
 }
 
 async function main() {
-  console.log("GLOBAL LIVE USAGE LIMIT TEST STARTED");
+  console.log("RATE LIMIT TEST STARTED");
 
-  await testRateLimit("live-chat", 10);
+  await testRateLimit("chat", 30);
 
-  await testRateLimit("live-approval", 5);
+  await testRateLimit("answer", 30);
 
-  console.log("\nALL GLOBAL USAGE LIMIT TESTS PASSED");
+  console.log("\nALL RATE LIMIT TESTS PASSED");
   console.log("No fal Agent requests were made.");
 }
 

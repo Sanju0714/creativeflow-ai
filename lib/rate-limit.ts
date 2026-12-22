@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { createHash } from "node:crypto";
@@ -11,8 +10,6 @@ export type RateLimitCategory =
   | "chat"
   | "answer"
   | "status"
-  | "live-chat"
-  | "live-approval"
   | "history-read"
   | "history-write";
 
@@ -30,7 +27,7 @@ export interface RateLimitResult {
   retryAfter: number;
 }
 
-// Centralized rate-limit policies
+// Basic abuse protection
 const RATE_LIMITS: Record<
   RateLimitCategory,
   RateLimitConfig
@@ -46,28 +43,18 @@ const RATE_LIMITS: Record<
   },
 
   chat: {
-    limit: 10,
+    limit: 30,
     windowSeconds: 60,
   },
 
   answer: {
-    limit: 10,
+    limit: 30,
     windowSeconds: 60,
   },
 
   status: {
-    limit: 60,
+    limit: 120,
     windowSeconds: 60,
-  },
-
-  "live-chat": {
-    limit: 10,
-    windowSeconds: 86400,
-  },
-
-  "live-approval": {
-    limit: 5,
-    windowSeconds: 86400,
   },
 
   "history-read": {
@@ -81,14 +68,14 @@ const RATE_LIMITS: Record<
   },
 };
 
-// Hash identifiers before storing them in Redis
+// Hash identifiers before storing in Redis
 function hashIdentifier(identifier: string): string {
   return createHash("sha256")
     .update(identifier)
     .digest("hex");
 }
 
-// Generate a namespaced Redis rate-limit key
+// Generate Redis rate-limit key
 function rateLimitKey(
   category: RateLimitCategory,
   identifier: string
@@ -101,7 +88,7 @@ function rateLimitKey(
   ].join(":");
 }
 
-// Atomic fixed-window rate limiter.
+// Atomic fixed-window rate limiter
 const RATE_LIMIT_SCRIPT = `
   local limit = tonumber(ARGV[1])
   local window = tonumber(ARGV[2])
@@ -136,7 +123,7 @@ const RATE_LIMIT_SCRIPT = `
   return {1, count, math.max(ttl, 1)}
 `;
 
-// Check and consume a rate-limit allowance
+// Check request rate limit
 export async function checkRateLimit(
   category: RateLimitCategory,
   identifier: string
@@ -198,29 +185,13 @@ export async function checkRateLimit(
 
   return {
     allowed: allowed === 1,
-
     limit: config.limit,
-
-    remaining: Math.max(
-      0,
-      config.limit - count
-    ),
-
+    remaining: Math.max(0, config.limit - count),
     retryAfter: allowed === 1 ? 0 : ttl,
   };
 }
 
-// Check global Live Mode usage limits.
-export async function checkLiveUsageLimit(
-  category: "live-chat" | "live-approval"
-): Promise<RateLimitResult> {
-  return checkRateLimit(
-    category,
-    "global-live-usage"
-  );
-}
-
-// Generate standardized rate-limit response headers
+// Generate response headers
 export function getRateLimitHeaders(
   result: RateLimitResult
 ): Record<string, string> {

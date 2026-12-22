@@ -10,7 +10,6 @@ import { isModelSelection, getModelById } from "@/lib/models";
 
 import {
   checkRateLimit,
-  checkLiveUsageLimit,
   getRateLimitHeaders,
 } from "@/lib/rate-limit";
 
@@ -413,26 +412,6 @@ export async function POST(request: NextRequest) {
     const liveAuthorizationError = requireLiveAuthorization(session);
     if (liveAuthorizationError) {
       return liveAuthorizationError;
-    }
-
-    // SECURITY: Enforce global live request allowance
-    const liveUsageLimit = await checkLiveUsageLimit(
-      "live-chat"
-    );
-
-    if (!liveUsageLimit.allowed) {
-      return NextResponse.json(
-        {
-          error:
-            "The daily Live Mode request limit has been reached. Please try again later.",
-          retryAfter: liveUsageLimit.retryAfter,
-          mode: "live",
-        },
-        {
-          status: 429,
-          headers: getRateLimitHeaders(liveUsageLimit),
-        }
-      );
     }
 
     // Execute the fal Agent only after security checks
