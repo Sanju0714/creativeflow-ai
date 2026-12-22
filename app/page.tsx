@@ -339,6 +339,12 @@ export default function Home() {
   const [historySaveError, setHistorySaveError] = useState("");
   const [historySaved, setHistorySaved] = useState(false);
   const [historyRetry, setHistoryRetry] = useState(0);
+  const [gallery, setGallery] = useState<{
+    hidden: Set<string>;
+    status: "loading" | "ready" | "saving" | "unavailable";
+    error: string;
+  }>({ hidden: new Set(), status: "loading", error: "" });
+  const galleryMutationLock = useRef(false);
   const guest = authenticated === false && !authError;
   const canUseWorkspace = authenticated !== null && !authError && !loggingOut;
 
@@ -381,7 +387,40 @@ export default function Home() {
             setHistorySaved(false);
             const context = historyContext.current;
             const epoch = generation.current;
+            galleryMutationLock.current = false;
+            setGallery({
+              hidden: new Set(),
+              status: context ? "loading" : "ready",
+              error: "",
+            });
             if (context) {
+              // Load account-specific gallery removals alongside saved history.
+              void fetch("/api/gallery", {
+                cache: "no-store",
+                credentials: "same-origin",
+                headers: { "X-CreativeFlow-User": context.userId },
+                signal: controller.signal,
+              }).then(async response => {
+                const data = await response.json();
+                if (!response.ok || !Array.isArray(data.hiddenIds)) {
+                  throw new Error("Could not load gallery preferences.");
+                }
+                if (!controller.signal.aborted && generation.current === epoch) {
+                  setGallery({
+                    hidden: new Set<string>(data.hiddenIds.filter((id: unknown): id is string => typeof id === "string")),
+                    status: "ready",
+                    error: "",
+                  });
+                }
+              }).catch(() => {
+                if (!controller.signal.aborted && generation.current === epoch) {
+                  setGallery({
+                    hidden: new Set(),
+                    status: "unavailable",
+                    error: "Could not load the gallery. Refresh to try again.",
+                  });
+                }
+              });
               // Restore once per account/mode change, not on every session poll.
               void loadHistory(context.userId, controller.signal)
                 .then(restored => {
@@ -419,6 +458,8 @@ export default function Home() {
           generation.current++;
           identity.current = null;
           historyContext.current = null;
+          galleryMutationLock.current = false;
+          setGallery({ hidden: new Set(), status: "unavailable", error: "" });
           setHistoryLoading(false);
           setHistoryLoadError("");
           setHistorySaveError("");
@@ -539,7 +580,7 @@ export default function Home() {
   }
 
   async function handleLogout() {
-    if (loggingOut || requestInProgress.current || historyContext.current?.running) return;
+    if (loggingOut || requestInProgress.current || historyContext.current?.running || galleryMutationLock.current) return;
     const context = historyContext.current;
     const unsaved = conversations.some(conversation => {
       const snapshot = historySnapshot(conversation);
@@ -568,14 +609,16 @@ export default function Home() {
   const messages = canUseWorkspace ? activeConversation?.messages ?? [] : [];
   const showImages = canUseWorkspace && workspaceView === "images";
 
-  // Derive the gallery from existing assistant messages, without API calls.
-  const galleryImages: GalleryImage[] = canUseWorkspace
+  // Derive gallery entries from chat messages, excluding removed entries.
+  const galleryImages: GalleryImage[] = canUseWorkspace &&
+    gallery.status !== "loading" && gallery.status !== "unavailable"
     ? conversations.flatMap((conversation) =>
         conversation.messages.flatMap((message) =>
           message.role !== "assistant" ? [] :
             (message.media ?? []).flatMap((asset, index) =>
               asset.type !== "image" ? [] : [{
-                id: `${conversation.id}-${message.id}-${index}`,
+                // A stored image keeps its identity even after a history reload.
+                id: `${conversation.id}:${message.id}:${asset.storageId ?? index}`,
                 url: asset.url,
                 conversationId: conversation.id,
                 conversationTitle: conversation.title,
@@ -585,8 +628,63 @@ export default function Home() {
               }]
             )
         )
-      )
+      ).filter(image => !gallery.hidden.has(image.id))
     : [];
+
+  // Remove from the gallery without changing any saved chat or Blob file.
+  async function handleRemoveGalleryImages(ids: string[]) {
+    if (!ids.length || gallery.status !== "ready" || galleryMutationLock.current ||
+        !canUseWorkspace) return;
+    const accountId = historyContext.current?.userId;
+    if (!guest && !accountId) return;
+
+    const epoch = generation.current;
+    galleryMutationLock.current = true;
+    setGallery(previous => ({ ...previous, status: "saving", error: "" }));
+
+    try {
+      // Small batches keep even a clear-all request manageable.
+      for (let offset = 0; offset < ids.length; offset += 500) {
+        const batch = ids.slice(offset, offset + 500);
+        if (generation.current !== epoch) return;
+
+        if (accountId) {
+          const response = await fetch("/api/gallery", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CreativeFlow-User": accountId,
+            },
+            body: JSON.stringify({ ids: batch }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const data = await response.json();
+          if (!response.ok || data.success !== true) {
+            throw new Error(data.error || "Could not remove images.");
+          }
+        }
+
+        if (generation.current !== epoch) return;
+        setGallery(previous => ({
+          ...previous,
+          hidden: new Set([...previous.hidden, ...batch]),
+        }));
+      }
+    } catch (error) {
+      if (generation.current === epoch) {
+        setGallery(previous => ({
+          ...previous,
+          error: error instanceof Error ? error.message : "Unable to remove images.",
+        }));
+      }
+    } finally {
+      if (generation.current === epoch) {
+        galleryMutationLock.current = false;
+        setGallery(previous => ({ ...previous, status: "ready" }));
+      }
+    }
+  }
 
   const currentMode = activeConversation?.restored ? configuredMode : activeConversation?.mode ?? configuredMode;
   const modeLabel = guest ? "Guest Demo" : currentMode === "live" ? "Live Mode" : currentMode === "mock" ? "Mock Mode" : configError ? "Mode unavailable" : "Checking mode…";
@@ -1091,7 +1189,7 @@ export default function Home() {
             <span className="text-xs text-muted">Checking session…</span>
           ) : authenticated ? (
             <button type="button" onClick={handleLogout}
-              disabled={loggingOut || isLoading || historySaving}
+              disabled={loggingOut || isLoading || historySaving || gallery.status === "saving"}
               className="rounded-lg border border-border px-3 py-2 text-xs font-medium hover:bg-surface disabled:opacity-50">
               {loggingOut ? "Signing out…" : "Logout"}
             </button>
@@ -1122,6 +1220,11 @@ export default function Home() {
             images={galleryImages}
             onNewChat={handleNewChat}
             onSelectConversation={handleSelectConversation}
+            onRemoveImages={handleRemoveGalleryImages}
+            loading={gallery.status === "loading" || historyLoading}
+            unavailable={gallery.status === "unavailable"}
+            saving={gallery.status === "saving"}
+            error={gallery.error}
           />
         ) : (
           <>

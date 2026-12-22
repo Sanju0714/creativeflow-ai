@@ -20,6 +20,11 @@ interface ImageGalleryProps {
   images: GalleryImage[];
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
+  onRemoveImages: (ids: string[]) => void;
+  loading: boolean;
+  unavailable: boolean;
+  saving: boolean;
+  error: string;
 }
 
 function formatDate(timestamp: string) {
@@ -39,9 +44,13 @@ function formatDate(timestamp: string) {
 function GalleryImageCard({
   image,
   onSelectConversation,
+  onRemove,
+  saving,
 }: {
   image: GalleryImage;
   onSelectConversation: (id: string) => void;
+  onRemove: (id: string) => void;
+  saving: boolean;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -279,6 +288,19 @@ function GalleryImageCard({
             View chat
           </button>
 
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onRemove(image.id)}
+            title="Remove from gallery"
+            aria-label="Remove image from gallery"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-red-600 transition-colors hover:border-red-400 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 disabled:opacity-50"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+            </svg>
+          </button>
+
         </div>
 
         {downloadError && (
@@ -299,7 +321,24 @@ export default function ImageGallery({
   images,
   onNewChat,
   onSelectConversation,
+  onRemoveImages,
+  loading,
+  unavailable,
+  saving,
+  error,
 }: ImageGalleryProps) {
+
+  function removeOne(id: string) {
+    if (window.confirm("Remove this image from the gallery? It will remain in its original chat.")) {
+      onRemoveImages([id]);
+    }
+  }
+
+  function clearGallery() {
+    if (window.confirm("Clear all images from the gallery? Your original chats and images will be kept.")) {
+      onRemoveImages(images.map(image => image.id));
+    }
+  }
 
   const sortedImages = [...images].sort(
     (a, b) =>
@@ -333,17 +372,37 @@ export default function ImageGallery({
             </p>
           </div>
 
-          <span className="rounded-full border border-accent/20 bg-accent/10 px-4 py-2 text-xs font-medium text-accent-light">
-            {images.length}{" "}
-            {images.length === 1 ? "image" : "images"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-accent/20 bg-accent/10 px-4 py-2 text-xs font-medium text-accent-light">
+              {images.length}{" "}
+              {images.length === 1 ? "image" : "images"}
+            </span>
+            <button
+              type="button"
+              onClick={clearGallery}
+              disabled={!images.length || saving || loading || unavailable}
+              className="rounded-lg border border-red-300 px-3 py-2 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {saving ? "Updating…" : "Clear Gallery"}
+            </button>
+          </div>
 
         </div>
 
         <div className="my-7 border-t border-border" />
 
+        {error && (
+          <p role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+            {error}
+          </p>
+        )}
+
         {/* Empty gallery */}
-        {sortedImages.length === 0 ? (
+        {loading ? (
+          <p role="status" className="py-12 text-center text-sm text-muted">Loading images…</p>
+        ) : unavailable ? (
+          <p className="py-12 text-center text-sm text-muted">Your gallery is temporarily unavailable.</p>
+        ) : sortedImages.length === 0 ? (
           <div className="flex min-h-[55vh] flex-col items-center justify-center px-4 text-center">
 
             <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl border border-accent/20 bg-accent/10 text-accent-light">
@@ -375,13 +434,11 @@ export default function ImageGallery({
             </div>
 
             <h2 className="text-2xl font-semibold tracking-tight">
-              Your creative journey starts here
+              No images in your gallery
             </h2>
 
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted">
-              Images you generate or edit in CreativeFlow AI
-              will appear here automatically during your
-              current session.
+              New images you generate or edit will appear here automatically.
             </p>
 
             <button
@@ -412,6 +469,8 @@ export default function ImageGallery({
                 onSelectConversation={
                   onSelectConversation
                 }
+                onRemove={removeOne}
+                saving={saving}
               />
             ))}
 
@@ -440,10 +499,8 @@ export default function ImageGallery({
           </svg>
 
           <p className="text-xs leading-relaxed text-muted">
-            This gallery displays images from your current
-            session. Download important images before
-            refreshing or leaving the workspace.
-            Permanent image storage is planned for V2.
+            Removing images or clearing the gallery does not delete them
+            from their original chats. Signed-in users' gallery changes are saved automatically.
           </p>
 
         </div>
