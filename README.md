@@ -142,6 +142,9 @@ Upstash Redis supports shared execution state, conversation ownership, pending-i
 
 Sensitive credentials remain on the server and are not intentionally exposed to the client.
 
+<img width="1150" height="770" alt="Screenshot 2026-12-22 160655" src="https://github.com/user-attachments/assets/63db2594-3654-4875-9ace-0ae1eb1e4c4e" />
+
+
 ## 6. Agent Execution Workflow
 
 1. The user submits a creative prompt.
