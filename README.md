@@ -4,10 +4,14 @@ An image-first conversational creative workspace built for the **GoStudio.ai Pro
 
 ## Live application
 
-- [CreativeFlow AI](https://creativeflow-ai-one.vercel.app)
-- [GitHub repository](https://github.com/Sanju0714/creativeflow-ai)
-- Demo video: to be added after recording the updated CreativeFlow demo.
-- Reviewer credentials are shared privately with the evaluators.
+## Project Links
+
+- [Live Application – CreativeFlow AI](https://creativeflow-ai-one.vercel.app)
+- [GitHub Repository](https://github.com/Sanju0714/creativeflow-ai)
+- [Demo Video](https://drive.google.com/file/d/1hsvznNMBjHpHwUlo6mbgESyU2MKmW-bB/view?usp=sharing)
+- [One-Page Project Write-up](https://drive.google.com/file/d/1Jq21cWqqXYZG6-LkoUXGeyf7lIZbxBpl/view?usp=sharing)
+
+Reviewer credentials are shared privately with the evaluators.
 
 ## Problem and solution
 
