@@ -8,8 +8,8 @@ CreativeFlow AI allows users to generate, edit and refine images through natural
 
 - [Live Application – CreativeFlow AI](https://creativeflow-ai-one.vercel.app)
 - [GitHub Repository](https://github.com/Sanju0714/creativeflow-ai)
-- [Demo Video]([https://drive.google.com/file/d/1hsvznNMBjHpHwUlo6mbgESyU2MKmW-bB/view?usp=sharing](https://drive.google.com/file/d/1j__wFCtYHNUWwXVKL68IaNUQeQ4NbzGJ/view?usp=sharing))
-- [One-Page Project Write-up]([https://drive.google.com/file/d/1Jq21cWqqXYZG6-LkoUXGeyf7lIZbxBpl/view?usp=sharing](https://drive.google.com/file/d/1qOYssTexx1cCGhbcqxYudHZDTVSRNXYb/view?usp=sharing))
+- [Demo Video](https://drive.google.com/file/d/1j__wFCtYHNUWwXVKL68IaNUQeQ4NbzGJ/view?usp=sharing)
+- [One-Page Project Write-up](https://drive.google.com/file/d/1qOYssTexx1cCGhbcqxYudHZDTVSRNXYb/view?usp=sharing)
 
 Reviewer credentials are shared privately with the evaluators.
 
