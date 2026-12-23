@@ -138,23 +138,16 @@ There are no application-imposed daily Live Mode generation or approval quotas. 
 
 ```mermaid
 flowchart TD
-    U[User] --> UI[CreativeFlow AI Workspace]
-    UI --> API[Next.js API Routes]
-    API --> AUTH[Authentication and Validation]
-    AUTH --> MODE{Execution Mode}
-    MODE -->|Mock| MOCK[Mock Agent]
-    MODE -->|Live| FAL[fal Agent SDK]
-    FAL --> RESULT[Generated or Edited Image]
-    MOCK --> RESULT
-    RESULT --> API
-    API --> REDIS[(Upstash Redis)]
-    API --> BLOB[(Private Vercel Blob)]
-    API --> UI
+    A[User] --> B[Next.js Creative Workspace]
+    B --> C[Backend API]
+    C --> D[fal Agent SDK / Mock Agent]
+    C --> E[(Upstash Redis)]
+    C --> F[(Vercel Blob)]
+    D --> C
+    C --> B
 ```
 
-The backend manages authentication, model selection, Agent requests, execution status, clarification and approval responses, conversation ownership and persistent storage.
-
-Redis stores account information, chat history and execution state. Private Vercel Blob storage archives uploaded images and completed live image outputs.
+The frontend handles user interactions, while the backend manages authentication, AI requests and execution status. Redis stores accounts and chat history, and Vercel Blob stores images privately.
 
 ## Run Locally
 
