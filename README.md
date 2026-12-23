@@ -1,8 +1,8 @@
 # CreativeFlow AI
 
-An image-first conversational creative workspace built for the **GoStudio.ai Product Engineering Internship assignment** using the fal Agent SDK.
+A conversational AI creative workspace built for the **GoStudio.ai Product Engineering Internship assignment** using the fal Agent SDK.
 
-## Live application
+CreativeFlow AI allows users to generate, edit and refine images through natural-language conversations.
 
 ## Project Links
 
@@ -13,83 +13,159 @@ An image-first conversational creative workspace built for the **GoStudio.ai Pro
 
 Reviewer credentials are shared privately with the evaluators.
 
-## Problem and solution
+## Problem and Solution
 
-AI image tools often require users to understand prompts, model settings and generation parameters. CreativeFlow lets users express their ideas in conversation, clarify creative requirements, review generation requests and refine outputs without starting over.
+AI image generation tools often require users to understand prompts, model settings and generation parameters.
 
-## Version 1 — Implemented
+CreativeFlow AI simplifies this process by allowing users to express their ideas through natural conversations, clarify creative requirements, approve generation requests and refine existing images without starting over.
 
-- Natural-language image generation and conversational refinement using the fal Agent SDK.
-- Image uploads for editing (JPEG, PNG and WebP, up to 3 MB).
-- Compact model selector with Auto and six supported models.
-- Interactive clarification and approve/reject cards.
-- Execution status updates through polling.
-- Creative Brief Builder that constructs editable prompts locally.
-- Image previews, downloads and an Images gallery.
-- Guest demo, email-based signup/login and account-specific saved chat history.
-- Persistent image archival using private Vercel Blob storage.
+The goal is to bring image generation, editing, prompt building and creative asset management into a single workspace.
+
+## Version 1 — Implemented Features
+
+### Conversational AI
+
+- Natural-language image generation using the fal Agent SDK.
+- Conversational image editing and refinement.
+- Multi-turn conversation context.
+- Interactive clarification questions.
+- Generation approval and rejection controls.
+- Execution progress and status updates through polling.
+
+### Creative Workspace
+
+- Four quick-start creative options:
+  - Generate an Image
+  - Cinematic Artwork
+  - Product Photography
+  - Explore Creative Ideas
+- Creative Brief Builder for constructing structured, editable prompts.
+- Image uploads for editing existing photographs.
+- Support for JPEG, PNG and WebP files up to 3 MB.
+- Model selector with Auto and six supported models.
 - Responsive interface with light and dark themes.
 
-### Models
+### Chat History and Image Gallery
 
-| Task | Model ID |
-|---|---|
-| Generation | `fal-ai/flux/schnell` |
-| Generation | `fal-ai/flux/dev` |
-| Generation | `google/nano-banana-2.1` |
-| Generation | `openai/gpt-image-2` |
-| Editing | `google/nano-banana-2.1/edit` |
-| Editing | `openai/gpt-image-2/edit` |
+- Automatic saving of account-specific chat history.
+- Reopen previous conversations.
+- Persistent storage of uploaded and generated images.
+- Dedicated image gallery.
+- Open and download generated images.
+- Navigate from an image to its original conversation.
+- Remove individual images from the gallery.
+- Clear the entire gallery with confirmation.
 
-Auto lets the Agent select a model. Explicit generation selection is sent through SDK generation preferences; editing selection is communicated as a model preference in the Agent instruction.
+Removing images from the gallery does not delete their original conversations or permanently stored image files.
 
-### Execution modes
+### Authentication and Access
 
-- **Guest demo:** Predefined mock media, no fal API requests.
-- **Mock Mode:** Signed-in users can try simulated workflows and save their chats without using fal credits.
-- **Live Mode:** Authorized reviewers can generate and edit real images when the server enables Live Mode and the fal key has Agent access.
+- Guest demo without registration.
+- Email-based signup and login.
+- Account-specific chat history and image gallery.
+- Secure session-based authentication.
+- Reviewer-only Live Mode access.
+- Basic rate limiting for abuse protection.
 
-## Version 2 — Future improvements
+## Supported AI Models
 
-- Video and additional media generation when supported model access is available.
-- Search, favorites, projects and improved gallery organization.
-- Background jobs, retries, storage lifecycle management and notifications.
-- Detailed usage and cost analytics.
-- Team workspaces and collaboration.
+| Task | Model | Model ID |
+|---|---|---|
+| Generation | FLUX Schnell | `fal-ai/flux/schnell` |
+| Generation | FLUX Dev | `fal-ai/flux/dev` |
+| Generation | Nano Banana 2.1 | `google/nano-banana-2.1` |
+| Generation | GPT Image 2 | `openai/gpt-image-2` |
+| Editing | Nano Banana 2.1 Edit | `google/nano-banana-2.1/edit` |
+| Editing | GPT Image 2 Edit | `openai/gpt-image-2/edit` |
 
-Version 1 deliberately prioritizes a usable image workflow over partially implemented media features.
+**Auto Mode** allows the Agent to select a suitable model based on the user's request.
 
-## Technology stack and architecture
+Users can also select a preferred model manually. Generation and editing preferences are communicated to the Agent through the SDK and Agent instructions, respectively.
+
+Model availability depends on fal account permissions.
+
+## Execution Modes
+
+### Guest Demo
+
+- Available without signing in.
+- Uses predefined sample images.
+- Does not consume fal API credits.
+- Conversations are temporary.
+
+### Mock Mode
+
+- Available to registered users.
+- Simulates image generation and editing workflows.
+- Supports persistent chat history.
+- Does not consume fal API credits.
+
+### Live Mode
+
+- Available to authorized reviewer accounts.
+- Generates and edits real images using the fal Agent SDK.
+- Supports clarification, approval and multi-turn refinement.
+- Requires a valid fal API key with Agent permissions.
+
+There are no application-imposed daily Live Mode generation or approval quotas. Basic request rate limiting remains enabled for abuse protection.
+
+## How It Works
+
+1. The user enters a creative prompt or uploads an existing image.
+2. The request is processed by the Agent.
+3. The Agent may request clarification or generation approval.
+4. The user provides the required input or approves the request.
+5. The Agent generates or edits the image.
+6. Execution progress is updated through status polling.
+7. The result is displayed in the conversation.
+8. Available images and chat history are saved for signed-in users.
+
+## Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Next.js, React, TypeScript | Full-stack application and interface |
+| Next.js | Full-stack application and API routes |
+| React | Interactive user interface |
+| TypeScript | Type-safe application development |
 | Tailwind CSS | Responsive styling and themes |
-| fal Agent SDK | AI generation, editing, clarification and approval |
-| Upstash Redis | Accounts, chat history, execution state and rate limits |
-| Vercel Blob | Private storage for uploaded and generated images |
-| Vercel | Deployment |
+| fal Agent SDK | AI image generation, editing and Agent workflows |
+| Upstash Redis | Accounts, chat history, execution state and rate limiting |
+| Vercel Blob | Private persistent image storage |
+| Vercel | Application deployment |
+| GitHub | Version control and source code management |
+
+## System Architecture
 
 ```mermaid
-flowchart LR
-    U[User] --> UI[CreativeFlow workspace]
-    UI --> API[Next.js API routes]
-    API --> R[(Upstash Redis)]
-    API --> M{Execution mode}
-    M -->|Mock| S[Mock agent]
-    M -->|Live| F[fal Agent SDK]
-    F --> API
-    S --> API
-    API --> B[(Private Vercel Blob)]
-    B --> API
+flowchart TD
+    U[User] --> UI[CreativeFlow AI Workspace]
+    UI --> API[Next.js API Routes]
+    API --> AUTH[Authentication and Validation]
+    AUTH --> MODE{Execution Mode}
+    MODE -->|Mock| MOCK[Mock Agent]
+    MODE -->|Live| FAL[fal Agent SDK]
+    FAL --> RESULT[Generated or Edited Image]
+    MOCK --> RESULT
+    RESULT --> API
+    API --> REDIS[(Upstash Redis)]
+    API --> BLOB[(Private Vercel Blob)]
     API --> UI
 ```
 
-The server creates Agent responses, retrieves execution updates, submits clarification or approval answers, preserves active conversation context and extracts image artifacts. Authentication, account ownership checks and request limits help protect paid generation and saved data.
+The backend manages authentication, model selection, Agent requests, execution status, clarification and approval responses, conversation ownership and persistent storage.
 
-## Run locally
+Redis stores account information, chat history and execution state. Private Vercel Blob storage archives uploaded images and completed live image outputs.
 
-Requires Node.js, npm, Upstash Redis and a private Vercel Blob store. Live Mode additionally requires a fal API key with Agent permissions.
+## Run Locally
+
+### Prerequisites
+
+- Node.js and npm
+- Upstash Redis database
+- Private Vercel Blob store
+- fal API key with Agent permissions for Live Mode
+
+### Installation
 
 ```bash
 git clone https://github.com/Sanju0714/creativeflow-ai.git
@@ -97,16 +173,22 @@ cd creativeflow-ai
 npm ci
 ```
 
-Copy `.env.example` to `.env.local` and configure:
+### Environment Configuration
+
+Create a `.env.local` file using `.env.example` and configure:
 
 ```env
 AGENT_MODE=mock
+
 FAL_KEY=
+
 AUTH_EMAIL=demo@gostudio.ai
 AUTH_PASSWORD_HASH=
 AUTH_SESSION_SECRET=
+
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
+
 BLOB_READ_WRITE_TOKEN=
 ```
 
@@ -122,15 +204,31 @@ Generate a compatible password hash in a private terminal:
 node -e "const c=require('node:crypto');const r=require('node:readline').createInterface({input:process.stdin,output:process.stdout});r.question('Choose a password: ',p=>{const s=c.randomBytes(16).toString('hex');console.log(s+':'+c.scryptSync(p,s,64).toString('hex'));r.close()})"
 ```
 
-Set the resulting values, then run:
+Add the generated values to `.env.local`.
+
+### Start the Application
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:3000. Set `AGENT_MODE=live` and provide a valid fal key only when live access is needed. Never commit real credentials or `.env.local`.
+Open:
 
-## Validation
+http://localhost:3000
+
+To enable Live Mode, set:
+
+```env
+AGENT_MODE=live
+```
+
+Provide a valid fal API key with Agent permissions.
+
+Never commit actual credentials, API keys or `.env.local` to GitHub.
+
+## Validation and Testing
+
+Run the following commands:
 
 ```bash
 npx tsc --noEmit
@@ -138,16 +236,50 @@ npm run lint
 npm run build
 ```
 
-The latest local TypeScript, lint and production build checks passed. Mock image/history restoration, account isolation and real image generation/refinement have been tested. Hosted archival of newly generated live images should be verified before claiming it has been tested.
+The development testing covered:
 
-## Current limitations
+- User authentication and account access.
+- Guest and Mock Mode workflows.
+- Live image generation.
+- Conversational image editing.
+- Uploaded image editing.
+- Persistent chat history.
+- Cross-account conversation isolation.
+- Duplicate message validation.
+- Concurrent history updates and revision protection.
+- Gallery image removal and Clear Gallery controls.
+- Image previews and downloads.
 
-- Image-only scope; mock responses use predefined media.
-- Live requests depend on fal permissions, service availability and credits.
-- Saved transcripts are read-only; active conversations support follow-up editing.
+## Version 2 — Future Improvements
+
+Version 1 focuses on delivering a complete image-based creative workflow.
+
+Future improvements include:
+
+- AI video generation.
+- Support for additional creative media.
+- Direct reuse of saved gallery images for further editing.
+- Favorites, search and project-based organization.
+- Permanent image deletion and advanced storage management.
+- Background processing and generation notifications.
+- Detailed usage and cost analytics.
+- Team workspaces and collaboration.
+
+## Current Limitations
+
+- Version 1 supports image generation and editing only.
+- Guest and Mock Mode responses use predefined sample media.
+- Live generation depends on fal model permissions, service availability and API credits.
+- Saved conversations are read-only; active conversations support follow-up editing.
 - Only successfully archived images can be restored from private storage.
-- Request-count limits help conserve credits but are not monetary spending caps.
+- Gallery removal does not permanently delete stored image files.
 
 ## Author
 
-**Sanjana Gorli** — Final-year B.Tech, Computer Science and Engineering.
+**Sanjana Gorli**
+
+Final-year B.Tech — Computer Science and Engineering
+
+Developed for the GoStudio.ai Product Engineering Internship assignment.
+
+GitHub: [Sanju0714](https://github.com/Sanju0714)
